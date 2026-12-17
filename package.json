@@ -28,6 +28,6 @@
                     "lint":  "eslint src"
                 },
     "engines":  {
-                    "node":  "\u003e=20"
+                    "node": "24.x"
                 }
 }
