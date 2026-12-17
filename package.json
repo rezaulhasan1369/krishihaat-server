@@ -1,0 +1,33 @@
+﻿{
+    "name":  "krishihaat-server",
+    "version":  "0.1.0",
+    "description":  "KrishiHaat Express API (Assignment 10)",
+    "main":  "dist/app.js",
+    "type":  "commonjs",
+    "dependencies":  {
+                         "cors":  "^2.8.6",
+                         "dotenv":  "^18.0.10",
+                         "express":  "^5.3.0",
+                         "mongoose":  "^9.13.6"
+                     },
+    "devDependencies":  {
+                            "@eslint/js":  "^10.0.1",
+                            "@types/cors":  "^2.8.19",
+                            "@types/express":  "^5.0.6",
+                            "@types/node":  "^24.19.5",
+                            "eslint":  "^10.17.0",
+                            "tsx":  "^4.23.16",
+                            "typescript":  "^6.0.3",
+                            "typescript-eslint":  "^8.76.0"
+                        },
+    "scripts":  {
+                    "dev":  "tsx watch src/local.ts",
+                    "build":  "tsc",
+                    "start":  "node dist/local.js",
+                    "typecheck":  "tsc --noEmit",
+                    "lint":  "eslint src"
+                },
+    "engines":  {
+                    "node":  "\u003e=20"
+                }
+}
