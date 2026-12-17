@@ -58,4 +58,5 @@ Explicit allow-list from `CLIENT_URL`; credentials enabled; no wildcard. Unappro
 Vercel detects `src/app.ts` and its default-exported Express app; no `vercel.json` is needed. Set `MONGODB_URI`, `MONGODB_DB_NAME`, `CLIENT_URL`, `NODE_ENV=production` in the Vercel project, deploy from `main`.
 
 ## URLs
-- Production API: _pending Vercel deployment_
+- Production API: https://krishihaat-a10-server.vercel.app
+
