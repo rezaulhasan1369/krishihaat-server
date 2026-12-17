@@ -1,7 +1,7 @@
 import "dotenv/config";
 
 const required = (name: string): string => {
-  const v = process.env[name];
+  const v = process.env[name]?.trim();
   if (!v) throw new Error(`Missing required environment variable: ${name}`);
   return v;
 };
@@ -9,8 +9,8 @@ const required = (name: string): string => {
 export const env = {
   nodeEnv: process.env.NODE_ENV ?? "development",
   port: Number(process.env.PORT ?? 5000),
-  dbName: process.env.MONGODB_DB_NAME ?? "krishihaat_a10",
-  clientOrigins: (process.env.CLIENT_URL ?? "")
+  dbName: (process.env.MONGODB_DB_NAME ?? "krishihaat_a10").trim(),
+  clientOrigins: (process.env.CLIENT_URL ?? "").trim()
     .split(",")
     .map((s) => s.trim().replace(/\/$/, ""))
     .filter(Boolean),
@@ -20,3 +20,4 @@ export const env = {
   },
   version: "0.1.0",
 };
+
