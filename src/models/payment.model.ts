@@ -13,6 +13,8 @@ const paymentSchema = new Schema(
     method: { type: String, trim: true, maxlength: 40, default: "" },
     gatewayRef: { type: String, trim: true, maxlength: 120 },
     gatewayStatus: { type: String, enum: GATEWAY_STATUSES, default: "INITIATED", required: true },
+    /** Hosted-gateway checkout URL for an open attempt (reused for 15 min; never exposed in lists). */
+    gatewayUrl: { type: String, maxlength: 600, select: false },
     verifiedAt: { type: Date },
     failureReason: { type: String, maxlength: 200 },
     refundStatus: { type: String, enum: REFUND_STATUSES, default: "none", required: true },

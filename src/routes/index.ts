@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { batchCtl, cropCtl, dashCtl, orderCtl, paymentCtl, userCtl } from "../controllers";
+import { assistantCtl, batchCtl, cropCtl, dashCtl, orderCtl, paymentCtl, uploadCtl, userCtl } from "../controllers";
 import { authenticate, optionalAuth, requireRole, requireVerifiedOperator } from "../middleware/auth";
 import health from "./health.routes";
 
@@ -43,7 +43,9 @@ router.get("/orders/me", ...buyer, orderCtl.mine);
 router.get("/orders/:id", authenticate, orderCtl.get);
 router.patch("/orders/:id/status", authenticate, orderCtl.status);
 
-// Payments (read-only; payment initiation/callbacks arrive in CP-04)
+// Payments (gateway callbacks are mounted separately in app.ts: public by necessity, verified server-to-server)
+router.post("/payments/initiate", ...buyer, paymentCtl.initiate);
+router.get("/payments/verify/:transactionId", authenticate, paymentCtl.verify);
 router.get("/payments/me", ...buyer, paymentCtl.mine);
 router.get("/admin/payments", ...admin, paymentCtl.admin);
 router.post("/admin/payments/:id/reconcile-refund", ...admin, paymentCtl.reconcileRefund);
@@ -54,5 +56,8 @@ router.get("/dashboard/user", ...buyer, dashCtl.user);
 router.get("/dashboard/operator", authenticate, requireRole("operator"), dashCtl.operator);
 router.get("/dashboard/admin", ...admin, dashCtl.admin);
 router.get("/dashboard/admin/analytics", ...admin, dashCtl.analytics);
+
+router.post("/assistant/chat", optionalAuth, assistantCtl.chat);
+router.post("/uploads/image", authenticate, uploadCtl.image);
 
 export default router;

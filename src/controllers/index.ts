@@ -7,6 +7,10 @@ import * as dash from "../services/dashboard.service";
 import { toUserDto } from "../services/dto";
 import * as orders from "../services/order.service";
 import * as payments from "../services/payment.service";
+import * as gateway from "../services/gateway.service";
+import * as assistant from "../services/assistant.service";
+import * as upload from "../services/upload.service";
+import { env } from "../config/env";
 import * as users from "../services/user.service";
 import { sendCreated, sendOk } from "../utils/response";
 import { AppError } from "../utils/errors";
@@ -70,6 +74,45 @@ export const paymentCtl = {
   admin: h(async (req) => ok(await payments.listAllPayments(parse(S.paymentListQuery, req.query)))),
   reconcileRefund: h(async (req) => { const b = parse(S.refundReconcile, req.body); return ok(await payments.markRefundReconciled(me(req).id, String(req.params.id), b.refundRef, b.note)); }),
   get: h(async (req) => ok(await payments.getPayment(me(req), id(req)))),
+  initiate: h(async (req) => created(await gateway.initiatePayment(me(req), parse(S.paymentInitiate, req.body).orderId))),
+  verify: h(async (req) => ok(await gateway.verifiedResult(me(req), String(req.params.transactionId)))),
+};
+
+/** SSLCommerz browser redirects + IPN. The payload is never trusted: it only names a transaction to verify server-to-server. */
+const field = (v: unknown) => (typeof v === "string" ? v.slice(0, 120) : "");
+const callback = (kind: "success" | "fail" | "cancel"): RequestHandler => (req, res) => {
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  const tran = field(body.tran_id) || field(req.query.tran);
+  const done = () => res.redirect(303, `${env.paymentReturnUrl}/payment/${kind}${gateway.TRAN_ID.test(tran) ? `?tran=${encodeURIComponent(tran)}` : ""}`);
+  if (!gateway.TRAN_ID.test(tran)) return done();
+  gateway.reconcileTransaction(tran, kind === "success" ? field(body.val_id) || undefined : undefined).then(done, done);
+};
+export const gatewayCtl = {
+  success: callback("success"),
+  fail: callback("fail"),
+  cancel: callback("cancel"),
+  ipn: ((req, res) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const tran = field(body.tran_id);
+    if (!gateway.TRAN_ID.test(tran)) return void res.status(200).json({ received: true });
+    gateway.reconcileTransaction(tran, field(body.val_id) || undefined).then(() => res.status(200).json({ received: true }), () => res.status(500).json({ received: false }));
+  }) as RequestHandler,
+};
+
+export const assistantCtl = {
+  chat: h(async (req) => { const b = parse(S.assistantChat, req.body); return ok(await assistant.chat(b.message, b.history ?? [])); }),
+};
+
+export const uploadCtl = {
+  image: h(async (req) => {
+    const { kind } = parse(S.uploadQuery, req.query);
+    const u = me(req);
+    if (kind === "crop" && u.role !== "admin") throw new AppError("FORBIDDEN", "Only administrators can upload crop images.");
+    if (kind === "batch" && !(u.role === "operator" || u.role === "admin")) throw new AppError("FORBIDDEN", "Only operators can upload batch images.");
+    const buf = req.body;
+    if (!Buffer.isBuffer(buf) || buf.length === 0) throw new AppError("VALIDATION_ERROR", "Send the image as the raw request body (JPEG, PNG or WebP, up to 2 MB).");
+    return created(await upload.uploadImage(buf, `${kind}-${u.id}`));
+  }),
 };
 
 export const dashCtl = {

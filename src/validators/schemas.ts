@@ -87,3 +87,9 @@ export const paymentListQuery = z.object({
 export const analyticsQuery = z.object({ months: num(z.number().int().min(1).max(24)).default(6) }).strict();
 
 export const refundReconcile = z.object({ refundRef: z.string().trim().regex(/^[A-Za-z0-9._-]{6,80}$/), note: z.string().trim().max(300).optional() }).strict();
+export const paymentInitiate = z.object({ orderId: z.string().regex(/^[a-f0-9]{24}$/i, "Invalid order id.") }).strict();
+export const assistantChat = z.object({
+  message: z.string().trim().min(1, "Please type a question.").max(500),
+  history: z.array(z.object({ role: z.enum(["user", "assistant"]), text: z.string().max(1400) })).max(12).optional(),
+}).strict();
+export const uploadQuery = z.object({ kind: z.enum(["batch", "crop", "profile"]) });

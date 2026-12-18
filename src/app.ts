@@ -7,6 +7,7 @@ import { originGuard } from "./middleware/csrf";
 import { withDatabase } from "./middleware/db";
 import { errorHandler, notFound } from "./middleware/error";
 import { createLimiters } from "./middleware/rateLimit";
+import { gatewayCtl } from "./controllers";
 import routes from "./routes";
 import { sendSuccess } from "./utils/response";
 
@@ -48,6 +49,20 @@ export function createApp(limits: { windowMs: number; authMax: number; apiMax: n
     nodeHandler().then((h) => h(req, res), next);
   });
 
+  // SSLCommerz callbacks/IPN: public (the gateway posts them, so no Origin/cookie), urlencoded, and safe by construction —
+  // the body only names a transaction that is then verified server-to-server. Rate-limited like the rest of the API.
+  const gw = [limiters.api, express.urlencoded({ extended: false, limit: "20kb" }), withDatabase] as const;
+  app.post("/api/payments/sslcommerz/success", ...gw, gatewayCtl.success);
+  app.post("/api/payments/sslcommerz/fail", ...gw, gatewayCtl.fail);
+  app.post("/api/payments/sslcommerz/cancel", ...gw, gatewayCtl.cancel);
+  app.post("/api/payments/sslcommerz/ipn", ...gw, gatewayCtl.ipn);
+  // Some browsers/gateway configurations return via GET; treat it identically (query names the transaction).
+  app.get("/api/payments/sslcommerz/success", ...gw, gatewayCtl.success);
+  app.get("/api/payments/sslcommerz/fail", ...gw, gatewayCtl.fail);
+  app.get("/api/payments/sslcommerz/cancel", ...gw, gatewayCtl.cancel);
+
+  // Image uploads are raw binary (validated by magic bytes in the service); everything else is JSON.
+  app.use("/api/uploads", express.raw({ type: ["image/jpeg", "image/png", "image/webp"], limit: "2mb" }));
   app.use(express.json({ limit: "100kb" }));
   app.use("/api", limiters.api, limiters.write, originGuard, (req, res, next) => (req.path.startsWith("/health") ? next() : withDatabase(req, res, next)), routes);
 
