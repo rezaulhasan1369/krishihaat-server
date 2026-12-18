@@ -1,0 +1,61 @@
+# API contract (A10-CP-03)
+
+Base URL (production alias, unchanged until acceptance): `https://krishihaat-a10-server.vercel.app` - local `http://localhost:5000`.
+
+Success: `{ "success": true, "data": … }` (201 on creation). Error: `{ "success": false, "error": { "code", "message", "details"? } }`.
+Codes: `VALIDATION_ERROR` 400, `UNAUTHENTICATED` 401, `FORBIDDEN`/`ACCOUNT_SUSPENDED`/`OPERATOR_NOT_VERIFIED` 403, `NOT_FOUND` 404, `CONFLICT`/`INVALID_STATE` 409, `RATE_LIMITED` 429, `INTERNAL_ERROR` 500, `DEPENDENCY_UNAVAILABLE` 503.
+The CP-01 health endpoints keep their original envelopes (`message` field, `{success:false,message}` on 503).
+
+Authentication: Better Auth session cookie (`__Secure-better-auth.session_token`, `HttpOnly; Secure; SameSite=None` in production) **or** `Authorization: Bearer <session token>` **or** `Authorization: Bearer <JWT>` (from `GET /api/auth/token`, 15 min, audience `krishihaat-api`). The role, verification and status are always re-read from MongoDB.
+
+## Better Auth (`/api/auth/*`)
+`POST /sign-up/email` (name, email, password, optional `accountType: "user"|"operator"`, `farmName` (required for operators), phone, address, district) · `POST /sign-in/email` · `POST /sign-out` · `GET /get-session` · `GET /token` (JWT) · `GET /jwks` · `POST /sign-in/social` `{provider:"google"}` · `GET /callback/google`. `role`, `verified`, `status` can never be set by a client.
+
+## Resource endpoints
+| Method | Path | Access | Notes |
+|---|---|---|---|
+| GET | /api/health, /api/health/db | public | unchanged CP-01 contract |
+| GET | /api/users/me | any signed-in | profile (no secrets) |
+| PATCH | /api/users/me | any signed-in | name, phone, address, district, image, farmName (operators) – strict |
+| GET | /api/admin/users | admin | `q, role, verified, page, perPage` |
+| PATCH | /api/admin/users/:id/verify | admin | `{verified}` operators only |
+| PATCH | /api/admin/users/:id/status | admin | `{status: active|suspended}`; invalidates sessions |
+| PATCH | /api/admin/users/:id/role | admin | `{role}`; not self; blocked if the user owns batches/orders |
+| GET | /api/crops, /api/crops/:id | public | non-admins see active crops only |
+| POST/PATCH/DELETE | /api/crops[/:id] | admin | DELETE → 409 when any batch uses the crop (deactivate instead) |
+| GET | /api/batches | public | `q, category, district, sort(price-asc|price-desc|date-asc|date-desc), page, perPage(≤50, default 9)` → `{items,total,page,pageCount,perPage}` |
+| GET | /api/batches/latest | public | `limit` ≤ 24, orderable lots, newest first |
+| GET | /api/batches/:id | public | includes derived `displayStatus` and `availableKg` |
+| GET | /api/operator/batches | operator | own batches |
+| GET | /api/admin/batches | admin | `q, status, page, perPage` |
+| POST | /api/batches | verified operator (or admin) | future harvest date, crop active, min ≤ total |
+| PATCH | /api/batches/:id | owner / admin | open batches only; total ≥ sold |
+| PATCH | /api/batches/:id/status | owner / admin | open→dispatched\|cancelled, dispatched→delivered; cascades to orders |
+| DELETE | /api/batches/:id | owner / admin | open, nothing sold, no orders |
+| GET | /api/batches/:id/orders | owner operator / admin | buyer contact + orders |
+| POST | /api/orders | buyer (`user`) | server computes amount; creates pending/unpaid |
+| GET | /api/orders/me | buyer | `status, page, perPage`; rows include `batch` |
+| GET | /api/orders/:id | buyer owner / batch operator / admin | others get 404 |
+| PATCH | /api/orders/:id/status | see rules | buyer: pending→cancelled; operator/admin: confirmed→dispatched→delivered |
+| GET | /api/payments/me | buyer | settled outcomes only |
+| GET | /api/admin/payments | admin | `status, q, page` + `validRevenue` |
+| GET | /api/payments/:id | buyer owner / operator owner / admin | others get 404 |
+| GET | /api/dashboard/user | buyer | stats + recent orders/payments |
+| GET | /api/dashboard/operator | operator | stats + recent batches/orders |
+| GET | /api/dashboard/admin | admin | stats + recent batches |
+| GET | /api/dashboard/admin/analytics | admin | `months` ≤ 24 → `revenueByCategory`, `ordersOverTime` |
+
+There is intentionally **no** endpoint that creates a payment, confirms one, or simulates a gateway callback. Payment initiation, IPN and validation arrive in CP-04 and will call `applyGatewayResult` (`src/services/payment.service.ts`) after verifying the gateway response.
+
+## Examples (sanitised)
+```http
+POST /api/orders           (buyer session)
+{ "batchId":"686f…", "quantityKg":10, "deliveryAddress":"House 12, Road 5", "deliveryDistrict":"Dhaka", "contactName":"…", "contactPhone":"01700-000101" }
+→ 201 { "success":true, "data":{ "id":"…","status":"pending","paymentState":"unpaid","quantityKg":10,"unitPrice":145,"deliveryCharge":120,"amount":1570 } }
+
+POST /api/orders  { …, "amount": 1 }
+→ 400 { "success":false, "error":{ "code":"VALIDATION_ERROR", "message":"Some fields are invalid.", "details":[{"path":"","message":"Unrecognized key: \"amount\""}] } }
+
+GET /api/batches?q=mango&category=Fruit&sort=price-asc&page=1&perPage=9
+→ 200 { "success":true, "data":{ "items":[…], "total":4, "page":1, "pageCount":1, "perPage":9 } }
+```
