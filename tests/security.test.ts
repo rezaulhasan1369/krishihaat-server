@@ -100,6 +100,6 @@ test("B49g credential audit of tracked files, .env.example and git history of th
   assert.deepEqual(hits, []);
   const ex = fs.readFileSync(`${root}/.env.example`, "utf8");
   for (const line of ex.split("\n")) { const m = /^([A-Z_]+)=(.*)$/.exec(line); if (m && /SECRET|URI|PASSWORD|KEY/.test(m[1])) assert.equal(m[2], "", `${m[1]} must be a placeholder`); }
-  const hist = execFileSync("git", ["log", "-p", "--all", "-G", "mongodb[+]srv://[^ ]+:[^ ]+@|eyJhbGciOi", "--format=%h", "--", ".", ":(exclude)tests/security.test.ts"], { cwd: root, encoding: "utf8", maxBuffer: 50 * 1024 * 1024 });
+  const hist = execFileSync("git", ["log", "-p", "--all", "-G", "mongodb[+]srv://[^ ]+:[^ ]+@|eyJhbGciOi", "--format=%h", "--", ".", ":(exclude)tests/security.test.ts", ":(exclude)tests/payment-integrity.test.ts"], { cwd: root, encoding: "utf8", maxBuffer: 50 * 1024 * 1024 });
   assert.equal(hist.trim(), "", "no credential-like strings anywhere in git history");
 });

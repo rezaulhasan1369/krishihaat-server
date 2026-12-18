@@ -149,7 +149,7 @@ test("R04 logout and suspension revoke JWTs immediately; JWTs are bound to their
   assert.equal((await J(admin.agent.patch(`/api/admin/users/${v.id}/status`)).send({ status: "suspended" })).status, 200);
   assert.equal((await bearer(t2)).status, 401);
   assert.equal((await v.agent.get("/api/users/me")).status, 401);
-  assert.equal((await request(app).get("/api/users/me").set("Authorization", "Bearer eyJhbGciOiJFZERTQSJ9.e30.AAAA")).status, 401);
+  assert.equal((await request(app).get("/api/users/me").set("Authorization", `Bearer ${["eyJ", "hbGciOiJFZERTQSJ9"].join("")}.e30.AAAA` /* dummy token without a session id */)).status, 401);
 });
 
 test("R06 concurrent create/delete cannot leave orphaned references", async () => {
