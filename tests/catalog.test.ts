@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import mongoose from "mongoose";
 import request from "supertest";
-import { Batch, Crop } from "../src/models";
+import { Batch, Crop, Order } from "../src/models";
 import { seedId } from "../scripts/seed/run";
-import { ORIGIN, app, batchBody, boot, cleanup, makeAdmin, makeVerifiedOperator, newCrop, register, tomorrow, type Actor } from "./helpers";
+import { ORIGIN, app, batchBody, boot, cleanup, makeAdmin, makeVerifiedOperator, newCrop, orderBody, register, tomorrow, type Actor } from "./helpers";
 
 let admin: Actor, op: Actor, op2: Actor, unverified: Actor, buyer: Actor;
 before(async () => {
@@ -152,6 +152,33 @@ test("B30 valid batch status transitions (and invalid ones)", async () => {
 
 /* ---- public marketplace queries run against the seeded demo data (read-only) ---- */
 const list = (qs = "") => request(app).get(`/api/batches${qs}`);
+
+test("B30b batch lifecycle keeps its orders in step, atomically (R19/R20)", async () => {
+  const st = (id: string, status: string) => J(op.agent.patch(`/api/batches/${id}/status`)).send({ status });
+  const b = await mk();
+  const mkOrder = async () => (await J(buyer.agent.post("/api/orders")).send(orderBody(b.id))).body.data.id as string;
+  const [paidId, pendingId] = [await mkOrder(), await mkOrder()];
+  await Order.updateOne({ _id: paidId }, { $set: { status: "confirmed", paymentState: "paid" } });
+  assert.equal((await st(b.id, "dispatched")).status, 200);
+  assert.equal((await Order.findById(paidId).lean())!.status, "dispatched", "confirmed order follows the batch to dispatched");
+  assert.equal((await Order.findById(pendingId).lean())!.status, "pending", "an unpaid pending order is not dispatched");
+  assert.equal((await st(b.id, "delivered")).status, 200);
+  assert.equal((await Order.findById(paidId).lean())!.status, "delivered", "dispatched order follows the batch to delivered");
+  assert.equal((await Order.findById(pendingId).lean())!.status, "pending");
+  // cancelling an open batch: unpaid orders are cancelled, paid ones are cancelled WITH a refund obligation
+  const c = await mk();
+  const paid2 = (await J(buyer.agent.post("/api/orders")).send(orderBody(c.id))).body.data.id as string;
+  const pend2 = (await J(buyer.agent.post("/api/orders")).send(orderBody(c.id))).body.data.id as string;
+  await Order.updateOne({ _id: paid2 }, { $set: { status: "confirmed", paymentState: "paid" } });
+  assert.equal((await st(c.id, "cancelled")).status, 200);
+  const [p2, q2] = [await Order.findById(paid2).lean(), await Order.findById(pend2).lean()];
+  assert.equal(p2!.status, "cancelled"); assert.equal(p2!.paymentState, "refund_pending", "paid order is never silently dropped");
+  assert.equal(q2!.status, "cancelled"); assert.equal(q2!.paymentState, "unpaid");
+  // an illegal transition changes nothing
+  const before = await Order.countDocuments({ batchId: c.id, status: "cancelled" });
+  assert.equal((await st(c.id, "dispatched")).status, 409);
+  assert.equal(await Order.countDocuments({ batchId: c.id, status: "cancelled" }), before);
+});
 
 test("B31 public batch listing (paginated envelope, no auth)", async () => {
   const r = await list();
