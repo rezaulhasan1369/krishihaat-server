@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- DTO mappers accept lean/aggregated Mongo documents of several shapes */
 import type { Types } from "mongoose";
 import { dhakaDayKey } from "../utils/helpers";
 

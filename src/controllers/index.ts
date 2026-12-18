@@ -74,7 +74,7 @@ export const paymentCtl = {
 export const dashCtl = {
   user: h(async (req) => ok(await dash.buyerDashboard(me(req).id))),
   operator: h(async (req) => ok(await dash.operatorDashboard(me(req).id))),
-  admin: h(async (req) => ok(await dash.adminDashboard())),
+  admin: h(async () => ok(await dash.adminDashboard())),
   analytics: h(async (req) => ok(await dash.adminAnalytics(parse(S.analyticsQuery, req.query).months))),
 };
 export { getAuth, connectDatabase };

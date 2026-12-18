@@ -9,6 +9,7 @@ export function parse<S extends z.ZodType>(schema: S, data: unknown): z.output<S
   return r.data;
 }
 
+// eslint-disable-next-line no-control-regex -- stripping control characters is the point
 const clean = (s: string) => s.replace(/[\u0000-\u001f\u007f]/g, "").trim();
 export const text = (min: number, max: number) => z.string().transform(clean).pipe(z.string().min(min).max(max));
 export const optText = (max: number) => z.string().transform(clean).pipe(z.string().max(max));

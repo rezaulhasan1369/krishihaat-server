@@ -63,7 +63,7 @@ test("B04 MongoDB connection reuse", async () => {
 test("B05 database model validation", async () => {
   const base = { title: "ZZ-TEST invalid", cropId: new mongoose.Types.ObjectId(), operatorId: new mongoose.Types.ObjectId(), harvestDate: new Date(), district: "Dhaka", image: "/images/x.webp", totalKg: 10, soldKg: 0, pricePerKg: 10, minOrderKg: 1, deliveryCharge: 0 };
   for (const bad of [{ soldKg: 11 }, { soldKg: -1 }, { totalKg: 0 }, { pricePerKg: -5 }, { deliveryCharge: -1 }, { minOrderKg: 20 }, { status: "sold_out" }]) {
-    await assert.rejects(new Batch({ ...base, ...bad }).validate(), undefined, JSON.stringify(bad));
+    await assert.rejects(new Batch({ ...base, ...bad }).validate(), Error, JSON.stringify(bad));
   }
   await assert.rejects(new Order({ quantityKg: -1 }).validate());
   await assert.rejects(new Payment({ transactionId: "x", gatewayStatus: "PAID" }).validate());

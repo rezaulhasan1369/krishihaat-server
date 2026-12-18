@@ -37,7 +37,7 @@ export async function runSeed(opts: { anchor?: string } = {}): Promise<SeedRepor
     const existing = await User.findOne({ email: u.email }).lean();
     if (existing) { userIds.set(u.key, existing._id); continue; }
     const pw = u.role === "admin" ? adminPw : demoPw;
-    const made = await ctx.internalAdapter.createUser({ name: u.name, email: u.email, emailVerified: true });
+    const made = await ctx.internalAdapter.createUser({ name: u.name, email: u.email, emailVerified: true } as never, undefined as never);
     await ctx.internalAdapter.linkAccount({ userId: made.id, providerId: "credential", accountId: made.id, password: await ctx.password.hash(pw.value) });
     const _id = new Types.ObjectId(String(made.id));
     await User.updateOne({ _id }, { $set: { role: u.role, verified: u.role === "operator" ? !!u.verified : false, status: "active", isDemo: true, phone: u.phone, district: u.district, address: u.address, farmName: u.farmName, createdAt: at(-u.joinedDaysAgo), updatedAt: at(-u.joinedDaysAgo) } });

@@ -51,7 +51,7 @@ export function orderBody(batchId: string, over: Record<string, unknown> = {}) {
 /** Removes ONLY records created by tests (test e-mail domain / ZZ-TEST names). Demo seed data is never touched. */
 export async function cleanup() {
   const db = (await connectDatabase()).connection.db!;
-  const users = await User.find({ email: { $regex: `${TEST_DOMAIN.replace(".", "\.")}$` } }, { _id: 1 }).lean();
+  const users = await User.find({ email: { $regex: `${TEST_DOMAIN.replace(".", String.raw`\.`)}$` } }, { _id: 1 }).lean();
   const ids = users.map((u) => u._id);
   const strIds = ids.map(String);
   const batches = await Batch.find({ $or: [{ operatorId: { $in: ids } }, { title: /^ZZ-TEST/ }] }, { _id: 1 }).lean();

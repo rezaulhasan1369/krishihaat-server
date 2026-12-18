@@ -11,7 +11,7 @@ import { createLimiters } from "./middleware/rateLimit";
 import routes from "./routes";
 import { sendSuccess } from "./utils/response";
 
-export function createApp(limits = env.rateLimit) {
+export function createApp(limits: { windowMs: number; authMax: number; apiMax: number; writeMax: number } = env.rateLimit) {
   const app = express();
   const limiters = createLimiters(limits);
   app.disable("x-powered-by");

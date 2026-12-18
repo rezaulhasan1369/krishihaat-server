@@ -116,7 +116,7 @@ async function ownedBatch(actor: AuthUser, id: string) {
   return b;
 }
 
-export async function updateBatch(actor: AuthUser, id: string, patch: Record<string, any>) {
+export async function updateBatch(actor: AuthUser, id: string, patch: { harvestDate?: string; totalKg?: number; minOrderKg?: number; cropId?: string; [k: string]: unknown }) {
   const b = await ownedBatch(actor, id);
   if (b.status !== "open") throw invalidState("Only open batches can be edited.");
   const next: Record<string, unknown> = { ...patch };

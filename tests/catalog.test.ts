@@ -199,13 +199,14 @@ test("B34 server-side category and district filtering", async () => {
 });
 
 test("B35 server-side sorting is correct and deterministic", async () => {
-  const asc = (await list("?sort=price-asc&perPage=50")).body.data.items, desc = (await list("?sort=price-desc&perPage=50")).body.data.items;
-  const orderable = (xs: { displayStatus: string }[]) => xs.filter((x) => x.displayStatus === "open");
+  type It = { displayStatus: string; pricePerKg: number; harvestDate: string; id: string };
+  const asc: It[] = (await list("?sort=price-asc&perPage=50")).body.data.items, desc: It[] = (await list("?sort=price-desc&perPage=50")).body.data.items;
+  const orderable = <T extends { displayStatus: string }>(xs: T[]) => xs.filter((x) => x.displayStatus === "open");
   const p = (xs: { pricePerKg: number }[]) => xs.map((x) => x.pricePerKg);
   assert.deepEqual(p(orderable(asc)), [...p(orderable(asc))].sort((a, b) => a - b));
   assert.deepEqual(p(orderable(desc)), [...p(orderable(desc))].sort((a, b) => b - a));
-  const d = (await list("?sort=date-asc&perPage=50")).body.data.items;
-  const ts = orderable(d).map((x: { harvestDate: string }) => +new Date(x.harvestDate));
+  const d: It[] = (await list("?sort=date-asc&perPage=50")).body.data.items;
+  const ts = orderable(d).map((x) => +new Date(x.harvestDate));
   assert.deepEqual(ts, [...ts].sort((a, b) => a - b));
   assert.deepEqual((await list("?sort=price-asc&perPage=50")).body.data.items.map((x: { id: string }) => x.id), asc.map((x: { id: string }) => x.id), "stable across calls");
   assert.equal((await list("?sort=random")).status, 400);

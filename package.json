@@ -1,6 +1,6 @@
 {
   "name": "krishihaat-server",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "description": "KrishiHaat Express API (Assignment 10)",
   "main": "dist/app.js",
   "type": "commonjs",

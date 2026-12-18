@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- id->document lookup maps over heterogeneous lean results */
 import crypto from "node:crypto";
 import mongoose from "mongoose";
 import { CURRENCY } from "../constants";
@@ -111,7 +112,7 @@ async function ctxFor(payments: PaymentDoc[]) {
     User.find({ _id: { $in: payments.map((p) => p.operatorId) } }, { name: 1 }).lean(),
     Batch.aggregate([{ $match: { _id: { $in: payments.map((p) => p.batchId) } } }, { $lookup: { from: "crops", localField: "cropId", foreignField: "_id", as: "c" } }, { $project: { cropName: { $first: "$c.name" } } }]),
   ]);
-  const m = (a: { _id: unknown }[]) => new Map(a.map((x) => [String(x._id), x as any]));
+  const m = (a: { _id: unknown }[]) => new Map(a.map((x) => [String(x._id), x as Record<string, any>]));
   const om = m(orders), bm = m(buyers), pm = m(ops), cm = m(batches);
   return (p: PaymentDoc) => toPaymentDto(p, { buyerName: bm.get(String(p.buyerId))?.name, operatorName: pm.get(String(p.operatorId))?.name, cropName: cm.get(String(p.batchId))?.cropName, batchTitle: om.get(String(p.orderId))?.batchTitle });
 }
