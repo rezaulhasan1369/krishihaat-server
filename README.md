@@ -2,7 +2,7 @@
 
 Express + TypeScript REST API for **KrishiHaat**, a Farm-to-Home Harvest Pre-Order Platform (Programming Hero Assignment 10).
 
-**Checkpoint A10-CP-01 - infrastructure only.** No business features are implemented.
+**Checkpoint A10-CP-03 - core backend.** Authentication (Better Auth), the five business collections, REST API, server-side search/pagination, MongoDB aggregation, seed and tests. Payment initiation/IPN (SSLCommerz), Gemini and image upload come later.
 
 ## Stack
 Node.js, Express 5, TypeScript, Mongoose (MongoDB Atlas), deployed on Vercel (native Express detection).
@@ -60,3 +60,16 @@ Vercel detects `src/app.ts` and its default-exported Express app; no `vercel.jso
 ## URLs
 - Production API: https://krishihaat-a10-server.vercel.app
 
+
+
+## A10-CP-03 quick start
+```
+npm install
+cp .env.example .env            # fill MONGODB_URI, BETTER_AUTH_SECRET (>=32 chars), BETTER_AUTH_URL, CLIENT_URL
+npm run dev                     # http://localhost:5000
+SEED_CONFIRM=krishihaat_a10 npm run seed   # idempotent demo data (isDemo:true, synthetic payments)
+npm test                        # acceptance suites B01-B49 (real MongoDB; tagged throw-away records are cleaned up)
+npx tsc -p tsconfig.check.json && npm run lint && npm run build
+```
+Docs: [docs/api.md](docs/api.md), [docs/database.md](docs/database.md), [docs/security.md](docs/security.md).
+Payments: there is deliberately no public endpoint that can mark a payment as paid; CP-04 will call `applyGatewayResult` after verifying the SSLCommerz response.
