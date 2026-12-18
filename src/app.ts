@@ -1,32 +1,51 @@
 import cors from "cors";
 import express from "express";
+import helmet from "helmet";
+import { toNodeHandler } from "better-auth/node";
+import { getAuth } from "./auth/auth";
 import { env } from "./config/env";
+import { originGuard } from "./middleware/csrf";
+import { withDatabase } from "./middleware/db";
 import { errorHandler, notFound } from "./middleware/error";
+import { createLimiters } from "./middleware/rateLimit";
 import routes from "./routes";
 import { sendSuccess } from "./utils/response";
 
-const app = express();
+export function createApp(limits = env.rateLimit) {
+  const app = express();
+  const limiters = createLimiters(limits);
+  app.disable("x-powered-by");
+  app.set("trust proxy", 1); // Vercel terminates TLS one hop in front of the function
+  app.use(helmet({ crossOriginResourcePolicy: { policy: "cross-origin" } }));
+  app.use(
+    cors({
+      origin(origin, cb) {
+        // No Origin header (curl, server-to-server) is allowed; browsers must match the explicit allow-list (never a wildcard).
+        if (!origin || env.clientOrigins.includes(origin)) return cb(null, true);
+        return cb(null, false);
+      },
+      credentials: true,
+      methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+      allowedHeaders: ["Content-Type", "Authorization"],
+      exposedHeaders: ["set-auth-token"],
+      maxAge: 600,
+    }),
+  );
 
-app.disable("x-powered-by");
-app.use(
-  cors({
-    origin(origin, cb) {
-      // No Origin header (curl, server-to-server) is allowed; browsers must match the allow-list.
-      if (!origin || env.clientOrigins.includes(origin)) return cb(null, true);
-      return cb(null, false);
-    },
-    credentials: true,
-    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allowedHeaders: ["Content-Type", "Authorization"],
-    maxAge: 600,
-  }),
-);
-app.use(express.json({ limit: "1mb" }));
+  app.get("/", (_req, res) => sendSuccess(res, { name: "KrishiHaat API", version: env.version }, "KrishiHaat API"));
 
-app.get("/", (_req, res) => sendSuccess(res, { name: "KrishiHaat API", version: env.version }, "KrishiHaat API"));
-app.use("/api", routes);
+  // Better Auth owns /api/auth/*. It must be mounted BEFORE express.json() (it reads the raw body itself).
+  app.all("/api/auth/*splat", limiters.auth, originGuard, withDatabase, (req, res, next) => {
+    getAuth().then((auth) => toNodeHandler(auth)(req, res), next);
+  });
 
-app.use(notFound);
-app.use(errorHandler);
+  app.use(express.json({ limit: "100kb" }));
+  app.use("/api", limiters.api, limiters.write, originGuard, (req, res, next) => (req.path.startsWith("/health") ? next() : withDatabase(req, res, next)), routes);
 
+  app.use(notFound);
+  app.use(errorHandler);
+  return app;
+}
+
+const app = createApp();
 export default app;
