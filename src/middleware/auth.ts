@@ -1,0 +1,69 @@
+import type { NextFunction, Request, RequestHandler, Response } from "express";
+import { fromNodeHeaders } from "better-auth/node";
+import { getAuth } from "../auth/auth";
+import type { Role } from "../constants";
+import { User, type UserDoc } from "../models";
+import { AppError, forbidden } from "../utils/errors";
+import { isId } from "../utils/helpers";
+
+export interface AuthUser { id: string; role: Role; verified: boolean; status: string; name: string; email: string; doc: UserDoc }
+declare module "express-serve-static-core" {
+  interface Request { user?: AuthUser }
+}
+
+const wrap = (fn: (req: Request, res: Response, next: NextFunction) => Promise<void>): RequestHandler => (req, res, next) => { fn(req, res, next).catch(next); };
+const looksLikeJwt = (t: string) => /^eyJ[\w-]+\.[\w-]+\.[\w-]+$/.test(t);
+
+async function resolveUserId(req: Request): Promise<string | null> {
+  const auth = await getAuth();
+  const bearer = /^Bearer\s+(\S+)$/i.exec(req.headers.authorization ?? "")?.[1];
+  if (bearer && looksLikeJwt(bearer)) {
+    // Signed JWT (issued by GET /api/auth/token): verify signature, issuer, audience and expiry.
+    const payload = await auth.api.verifyJWT({ body: { token: bearer } }).then((r) => r?.payload ?? null).catch(() => null);
+    const sub = payload && typeof payload.sub === "string" ? payload.sub : null;
+    return sub && isId(sub) ? sub : null;
+  }
+  const session = await auth.api.getSession({ headers: fromNodeHeaders(req.headers) }).catch(() => null);
+  return session?.user?.id ?? null;
+}
+
+async function load(req: Request): Promise<AuthUser | null> {
+  const id = await resolveUserId(req);
+  if (!id) return null;
+  // The authoritative role/verification/status is ALWAYS read from the database, never from a token claim.
+  const doc = await User.findById(id).lean<UserDoc>();
+  if (!doc) return null;
+  return { id: String(doc._id), role: doc.role as Role, verified: !!doc.verified, status: doc.status, name: doc.name, email: doc.email, doc };
+}
+
+/** Attaches req.user when a valid session/JWT exists; otherwise continues anonymously. */
+export const optionalAuth: RequestHandler = wrap(async (req, _res, next) => {
+  const u = await load(req);
+  if (u && u.status === "active") req.user = u;
+  next();
+});
+
+/** Requires a valid session or JWT and an active account. */
+export const authenticate: RequestHandler = wrap(async (req, _res, next) => {
+  const u = await load(req);
+  if (!u) throw new AppError("UNAUTHENTICATED", "Please log in to continue.");
+  if (u.status !== "active") throw new AppError("ACCOUNT_SUSPENDED", "This account is suspended.");
+  req.user = u;
+  next();
+});
+
+export const requireRole = (...roles: Role[]): RequestHandler => (req, _res, next) => {
+  if (!req.user) return next(new AppError("UNAUTHENTICATED", "Please log in to continue."));
+  if (!roles.includes(req.user.role)) return next(forbidden(`This action requires the ${roles.join(" or ")} role.`));
+  next();
+};
+
+/** Operators must be admin-verified before publishing/modifying batches. Admins pass. */
+export const requireVerifiedOperator: RequestHandler = (req, _res, next) => {
+  const u = req.user;
+  if (!u) return next(new AppError("UNAUTHENTICATED", "Please log in to continue."));
+  if (u.role === "admin") return next();
+  if (u.role !== "operator") return next(forbidden("Only operators can manage harvest batches."));
+  if (!u.verified) return next(new AppError("OPERATOR_NOT_VERIFIED", "Your operator account is awaiting admin verification."));
+  next();
+};
