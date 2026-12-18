@@ -22,6 +22,11 @@ http.createServer(async (req, res) => {
     return json(res, { status: "SUCCESS", GatewayPageURL: `http://127.0.0.1:5101/pay/${f.tran_id}`, sessionkey: `MOCK${++n}` });
   }
   if (u.pathname.endsWith("validationserverAPI.php")) return json(res, vals.get(u.searchParams.get("val_id") ?? "") ?? { status: "INVALID_TRANSACTION" });
+  if (u.pathname.endsWith("merchantTransIDvalidationAPI.php") && u.searchParams.get("refund_ref_id")) {
+    // MOCK refund-status query: a reference shaped MOCKREF-<tran_id> is reported as refunded for that transaction; anything else is unknown.
+    const ref = u.searchParams.get("refund_ref_id")!; const m = /^MOCKREF-(.+)$/.exec(ref);
+    return json(res, m ? { APIConnect: "DONE", status: "refunded", tran_id: m[1], bank_tran_id: "MOCKBANKREF", refunded_on: new Date().toISOString() } : { APIConnect: "INVALID_REQUEST" });
+  }
   if (u.pathname.endsWith("merchantTransIDvalidationAPI.php")) { const el = trans.get(u.searchParams.get("tran_id") ?? "") ?? []; return json(res, { no_of_trans_found: el.length, element: el }); }
   if (u.pathname.startsWith("/pay/")) {
     const tran = u.pathname.slice(5); const s = sessions.get(tran);
@@ -32,10 +37,16 @@ http.createServer(async (req, res) => {
       trans.set(tran, [{ status: "VALID", val_id: val }]);
       return html(res, tran, s.success_url, { tran_id: tran, val_id: val, status: "VALID", amount: s.total_amount });
     }
+    if (u.searchParams.get("do") === "risk") {
+      const val = `MOCKVAL${Date.now()}${++n}`;
+      vals.set(val, { status: "VALID", tran_id: tran, currency_amount: s.total_amount, currency_type: "BDT", bank_tran_id: `MOCKBANK${n}`, card_issuer: "Mock Bank", risk_level: "1", risk_title: "Mock risk flag" });
+      trans.set(tran, [{ status: "VALID", val_id: val }]);
+      return html(res, tran, s.success_url, { tran_id: tran, val_id: val, status: "VALID", amount: s.total_amount });
+    }
     if (u.searchParams.get("do") === "fail") { trans.set(tran, [{ status: "FAILED" }]); return html(res, tran, s.fail_url, { tran_id: tran, status: "FAILED" }); }
     if (u.searchParams.get("do") === "cancel") { trans.set(tran, [{ status: "CANCELLED" }]); return html(res, tran, s.cancel_url, { tran_id: tran, status: "CANCELLED" }); }
     res.writeHead(200, { "Content-Type": "text/html" });
-    return res.end(`<!doctype html><title>MOCK SSLCommerz</title><body style="font-family:sans-serif;max-width:480px;margin:40px auto"><h1>MOCK payment gateway</h1><p><b>Not SSLCommerz.</b> Local test double. Amount BDT ${esc(s.total_amount)} for ${esc(s.product_name)}.</p><p><a id="mock-pay" href="?do=pay">Pay (mock success)</a></p><p><a id="mock-fail" href="?do=fail">Fail</a></p><p><a id="mock-cancel" href="?do=cancel">Cancel</a></p></body>`);
+    return res.end(`<!doctype html><title>MOCK SSLCommerz</title><body style="font-family:sans-serif;max-width:480px;margin:40px auto"><h1>MOCK payment gateway</h1><p><b>Not SSLCommerz.</b> Local test double. Amount BDT ${esc(s.total_amount)} for ${esc(s.product_name)}.</p><p><a id="mock-pay" href="?do=pay">Pay (mock success)</a></p><p><a id="mock-risk" href="?do=risk">Pay (mock success, flagged risky)</a></p><p><a id="mock-fail" href="?do=fail">Fail</a></p><p><a id="mock-cancel" href="?do=cancel">Cancel</a></p></body>`);
   }
   json(res, {}, 404);
 }).listen(5101, "127.0.0.1");
