@@ -21,10 +21,10 @@ export const adminBatchQuery = z.object({
   ...pageQuery,
 }).strict();
 
-export const batchCreate = z.object({
+const batchShape = {
   title: text(3, 120),
   cropId: z.string(),
-  description: optText(1500).default(""),
+  description: optText(1500),
   harvestDate: dateStr,
   district,
   image: imageRef,
@@ -32,14 +32,15 @@ export const batchCreate = z.object({
   pricePerKg: money(0.01),
   minOrderKg: qty,
   deliveryCharge: money(0, 100000),
-}).strict();
-export const batchUpdate = batchCreate.partial().strict().refine((o) => Object.keys(o).length > 0, "Provide at least one field to update.");
+};
+// Create applies defaults; update is built from the default-free shape so an omitted field is never silently reset.
+export const batchCreate = z.object({ ...batchShape, description: optText(1500).default("") }).strict();
+export const batchUpdate = z.object(batchShape).partial().strict().refine((o) => Object.keys(o).length > 0, "Provide at least one field to update.");
 export const batchStatusBody = z.object({ status: z.enum(["dispatched", "delivered", "cancelled"]) }).strict();
 
-export const cropCreate = z.object({
-  name: text(2, 80), category, image: imageRef, season: optText(60).default(""), description: optText(600).default(""), active: z.boolean().default(true),
-}).strict();
-export const cropUpdate = cropCreate.partial().strict().refine((o) => Object.keys(o).length > 0, "Provide at least one field to update.");
+const cropShape = { name: text(2, 80), category, image: imageRef, season: optText(60), description: optText(600), active: z.boolean() };
+export const cropCreate = z.object({ ...cropShape, season: optText(60).default(""), description: optText(600).default(""), active: z.boolean().default(true) }).strict();
+export const cropUpdate = z.object(cropShape).partial().strict().refine((o) => Object.keys(o).length > 0, "Provide at least one field to update.");
 export const cropListQuery = z.object({
   category: z.enum(CROP_CATEGORIES).optional(),
   active: z.enum(["true", "false"]).optional(),
