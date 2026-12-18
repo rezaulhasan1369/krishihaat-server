@@ -1,4 +1,4 @@
-# API contract (A10-CP-03)
+# API contract
 
 Base URL (production alias, unchanged until acceptance): `https://krishihaat-a10-server.vercel.app` - local `http://localhost:5000`.
 
@@ -28,24 +28,32 @@ Authentication: Better Auth session cookie (`__Secure-better-auth.session_token`
 | GET | /api/batches/:id | public | includes derived `displayStatus` and `availableKg` |
 | GET | /api/operator/batches | operator | own batches |
 | GET | /api/admin/batches | admin | `q, status, page, perPage` |
-| POST | /api/batches | verified operator (or admin) | future harvest date, crop active, min ≤ total |
-| PATCH | /api/batches/:id | owner / admin | open batches only; total ≥ sold |
-| PATCH | /api/batches/:id/status | owner / admin | open→dispatched\|cancelled, dispatched→delivered; cascades to orders |
-| DELETE | /api/batches/:id | owner / admin | open, nothing sold, no orders |
-| GET | /api/batches/:id/orders | owner operator / admin | buyer contact + orders |
-| POST | /api/orders | buyer (`user`) | server computes amount; creates pending/unpaid |
+| POST | /api/batches | verified operator only | future harvest date, crop active, whole-kg `totalKg`/`minOrderKg`, min <= total. Admins get 403 |
+| PATCH | /api/batches/:id | owning verified operator | open batches only; total >= sold. Admins get 403 |
+| PATCH | /api/batches/:id/status | owning verified operator | open to dispatched or cancelled, dispatched to delivered; cascades to orders atomically. Admins get 403 |
+| DELETE | /api/batches/:id | owning verified operator | open, nothing sold, no orders. Admins get 403 |
+| GET | /api/batches/:id/orders | owner operator / admin (read-only) | buyer contact + orders |
+| POST | /api/orders | buyer (`user`) | `quantityKg` must be a whole number of kg; server computes the amount; creates pending/unpaid |
 | GET | /api/orders/me | buyer | `status, page, perPage`; rows include `batch` |
 | GET | /api/orders/:id | buyer owner / batch operator / admin | others get 404 |
 | PATCH | /api/orders/:id/status | see rules | buyer: pending→cancelled; operator/admin: confirmed→dispatched→delivered |
+| GET | /api/orders/:id/invoice | buyer owner | `application/pdf` attachment built from stored order + payment records; 409 `INVALID_STATE` unless paid, refund-pending or refunded; other buyers get 404 |
+| POST | /api/payments/initiate | buyer | `{orderId}`; creates an INITIATED attempt and a hosted gateway session (SSLCommerz sandbox); the amount comes from the order |
+| GET | /api/payments/verify/:transactionId | buyer owner | server-side verified outcome for the success/fail/cancel pages |
+| POST/GET | /api/payments/sslcommerz/{success,fail,cancel}; POST .../ipn | gateway | never trusted: every outcome is re-validated with the gateway validation API |
 | GET | /api/payments/me | buyer | settled outcomes only |
 | GET | /api/admin/payments | admin | `status, q, page` + `validRevenue` |
+| POST | /api/admin/payments/reconcile-pending; /:id/reconcile-refund; /:id/risk-decision | admin | recover INITIATED attempts, confirm refunds, release or refund held payments |
 | GET | /api/payments/:id | buyer owner / operator owner / admin | others get 404 |
+| POST | /api/assistant/chat | public (optional auth) | Harvest Assistant (Gemini), grounded on live database facts |
+| POST | /api/ai/batch-description | verified operator only | `{cropId, district, harvestDate or season, quality, keywords?}` returns `{description, model}`; a draft only, nothing is stored; 8 requests/min per caller; 503 `AI_UNAVAILABLE` when Gemini is not configured |
+| POST | /api/uploads/image | signed-in | image proxied to ImgBB (the key stays on the server) |
 | GET | /api/dashboard/user | buyer | stats + recent orders/payments |
 | GET | /api/dashboard/operator | operator | stats + recent batches/orders |
 | GET | /api/dashboard/admin | admin | stats + recent batches |
 | GET | /api/dashboard/admin/analytics | admin | `months` ≤ 24 → `revenueByCategory`, `ordersOverTime` |
 
-There is intentionally **no** endpoint that creates a payment, confirms one, or simulates a gateway callback. Payment initiation, IPN and validation arrive in CP-04 and will call `applyGatewayResult` (`src/services/payment.service.ts`) after verifying the gateway response.
+There is intentionally **no** endpoint that confirms a payment or simulates a gateway callback from the browser: only the verified gateway response can change a payment (`applyGatewayResult` in `src/modules/payment/payment.service.ts`).
 
 ## Examples (sanitised)
 ```http

@@ -9,4 +9,7 @@
 * **CORS**: explicit allow-list from `CLIENT_URL`; never `*`; credentials only for allow-listed origins.
 * **Rate limiting**: `express-rate-limit` (auth, API, writes). Counters are per serverless instance – a best-effort brake, not a global quota.
 * **Errors**: central handler; no stacks, database errors or document dumps in responses.
+* **Invoices**: `GET /api/orders/:id/invoice` is buyer-only and ownership-checked (others get 404, never 403, so ids are not confirmable); every figure is re-derived from stored order/payment records and an internally inconsistent record yields an error instead of a PDF; responses are `attachment`, `private, no-store`, `nosniff`; no gateway credential or raw gateway payload is ever printed.
+* **AI description generator**: verified operators only (admins and buyers get 403), dedicated rate limit (`RATE_LIMIT_AI_MAX`, default 8/min), strict input limits, operator facts delimited as data in the prompt, output screened for invented claims, never stored or auto-published; the Gemini key stays on the server.
+* **Admin vs batches**: admins have read-only access to batches (and a batch's order list); only the owning verified operator can create, edit, delete or change a batch status.
 * **Known limits**: in-memory rate limiter on serverless; no e-mail verification / password reset flow yet; no admin UI for demo credentials; Google OAuth awaits owner credentials.
