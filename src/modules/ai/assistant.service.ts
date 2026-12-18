@@ -1,6 +1,7 @@
 import { env } from "../../config/env";
 import { AppError } from "../../utils/errors";
 import { listPublicBatches } from "../batch/batch.service";
+import { generateText } from "./gemini.client";
 
 /**
  * Harvest Assistant. The model only ever sees a small, PUBLIC, database-verified snapshot of the marketplace; it has no tools,
@@ -9,7 +10,6 @@ import { listPublicBatches } from "../batch/batch.service";
 export const MAX_INPUT = 500;
 const MAX_HISTORY = 6;
 const MAX_REPLY = 1400;
-const TIMEOUT_MS = 12_000;
 
 const SYSTEM = `You are "Harvest Assistant" for KrishiHaat, a Bangladeshi marketplace where verified farmers (operators) publish upcoming harvest batches and buyers pre-order them with online payment.
 SCOPE: help with (1) finding harvests listed in <verified_marketplace_data>, (2) seasonal produce and general, safe agricultural/marketplace information, (3) how pre-ordering, payment, and dashboards work, (4) navigating the site (Marketplace /marketplace, Dashboard /dashboard, Login /login, Register /register).
@@ -39,35 +39,8 @@ async function marketplaceContext(message: string) {
   return [...seen.values()].filter((b) => b.displayStatus === "open").slice(0, 8);
 }
 
-async function callGemini(contents: unknown[]): Promise<string> {
-  const key = env.gemini.apiKey;
-  if (!key) throw new AppError("AI_UNAVAILABLE", "The AI assistant is not configured on this server.");
-  const base = env.gemini.baseOverride ?? "https://generativelanguage.googleapis.com";
-  const ctl = new AbortController();
-  const t = setTimeout(() => ctl.abort(), TIMEOUT_MS);
-  try {
-    const r = await fetch(`${base}/v1beta/models/${encodeURIComponent(env.gemini.model)}:generateContent`, {
-      method: "POST", signal: ctl.signal,
-      headers: { "Content-Type": "application/json", "x-goog-api-key": key },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: SYSTEM }] }, contents,
-        generationConfig: { maxOutputTokens: 400, temperature: 0.3 },
-        safetySettings: ["HARM_CATEGORY_HARASSMENT", "HARM_CATEGORY_HATE_SPEECH", "HARM_CATEGORY_DANGEROUS_CONTENT", "HARM_CATEGORY_SEXUALLY_EXPLICIT"].map((category) => ({ category, threshold: "BLOCK_MEDIUM_AND_ABOVE" })),
-      }),
-    });
-    if (r.status === 429) throw new AppError("AI_QUOTA", "The assistant has reached its free-tier limit for now. Please try again later.");
-    if (r.status === 400 || r.status === 401 || r.status === 403 || r.status === 404) throw new AppError("AI_UNAVAILABLE", "The AI assistant is temporarily unavailable.");
-    if (!r.ok) throw new AppError("AI_UNAVAILABLE", "The AI assistant is temporarily unavailable.");
-    const j = (await r.json()) as { candidates?: { content?: { parts?: { text?: string }[] }; finishReason?: string }[]; promptFeedback?: { blockReason?: string } };
-    const text = j.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("").trim();
-    if (!text) throw new AppError("AI_UNAVAILABLE", j.promptFeedback?.blockReason ? "I can't help with that request." : "The assistant returned no answer. Please rephrase.");
-    return text.slice(0, MAX_REPLY);
-  } catch (e) {
-    if (e instanceof AppError) throw e;
-    if ((e as Error).name === "AbortError") throw new AppError("AI_UNAVAILABLE", "The assistant took too long to answer. Please try again.");
-    throw new AppError("AI_UNAVAILABLE", "The AI assistant is temporarily unavailable.");
-  } finally { clearTimeout(t); }
-}
+const callGemini = (contents: unknown[]) =>
+  generateText({ system: SYSTEM, contents, maxOutputTokens: 400, temperature: 0.3, maxChars: MAX_REPLY, unavailableMessage: "The AI assistant is not configured on this server." });
 
 export async function chat(message: string, history: ChatTurn[] = []) {
   const msg = clean(message).slice(0, MAX_INPUT);

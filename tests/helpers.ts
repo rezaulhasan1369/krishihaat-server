@@ -7,7 +7,7 @@ import { Batch, Crop, Order, Payment, User } from "../src/models";
 export const ORIGIN = "http://localhost:3000";
 export const TEST_DOMAIN = "@cp03-test.invalid";
 export const PASSWORD = "Passw0rd!x";
-const HIGH = { windowMs: 60_000, authMax: 100_000, apiMax: 100_000, writeMax: 100_000 };
+const HIGH = { windowMs: 60_000, authMax: 100_000, apiMax: 100_000, writeMax: 100_000, aiMax: 100_000 };
 export const app = createApp(HIGH);
 export const mkApp = createApp;
 

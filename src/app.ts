@@ -21,7 +21,7 @@ function nodeHandler() {
   return handlerPromise;
 }
 
-export function createApp(limits: { windowMs: number; authMax: number; apiMax: number; writeMax: number } = env.rateLimit) {
+export function createApp(limits: { windowMs: number; authMax: number; apiMax: number; writeMax: number; aiMax?: number } = env.rateLimit) {
   const app = express();
   const limiters = createLimiters(limits);
   app.disable("x-powered-by");
@@ -64,6 +64,7 @@ export function createApp(limits: { windowMs: number; authMax: number; apiMax: n
   // Image uploads are raw binary (validated by magic bytes in the service); everything else is JSON.
   app.use("/api/uploads", express.raw({ type: ["image/jpeg", "image/png", "image/webp"], limit: "2mb" }));
   app.use(express.json({ limit: "100kb" }));
+  app.use("/api/ai", limiters.ai);
   app.use("/api", limiters.api, limiters.write, originGuard, (req, res, next) => (req.path.startsWith("/health") ? next() : withDatabase(req, res, next)), routes);
 
   app.use(notFound);

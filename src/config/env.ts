@@ -79,6 +79,8 @@ export const env = {
     authMax: int("RATE_LIMIT_AUTH_MAX", 20),
     apiMax: int("RATE_LIMIT_API_MAX", 300),
     writeMax: int("RATE_LIMIT_WRITE_MAX", 60),
+    /** AI description generations allowed per operator per window (each call spends Gemini free-tier quota). */
+    aiMax: int("RATE_LIMIT_AI_MAX", 8),
   },
   version: "0.4.0",
 };

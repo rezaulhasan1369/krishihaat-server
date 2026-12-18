@@ -17,7 +17,9 @@ const make = (max: number, windowMs: number, over?: Partial<Options>) =>
     ...over,
   });
 
-export const createLimiters = (o: { windowMs: number; authMax: number; apiMax: number; writeMax: number } = env.rateLimit) => ({
+export const createLimiters = (o: { windowMs: number; authMax: number; apiMax: number; writeMax: number; aiMax?: number } = env.rateLimit) => ({
+  /** Keyed by the authenticated session cookie/token when present (falls back to the client address), so one operator cannot drain the AI quota. */
+  ai: make(o.aiMax ?? env.rateLimit.aiMax, o.windowMs, { keyGenerator: (req) => `ai:${req.headers.authorization ?? req.headers.cookie ?? req.ip ?? "anon"}`.slice(0, 200), validate: { keyGeneratorIpFallback: false } }),
   auth: make(o.authMax, o.windowMs),
   api: make(o.apiMax, o.windowMs),
   write: make(o.writeMax, o.windowMs, { skip: (req) => !env.rateLimit.enabled || req.method === "GET" || req.method === "HEAD" || req.method === "OPTIONS" }),

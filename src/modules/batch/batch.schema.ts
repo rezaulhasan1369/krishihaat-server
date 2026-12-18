@@ -2,7 +2,7 @@ import { z } from "zod";
 import { BATCH_STATUSES, CROP_CATEGORIES } from "../../constants";
 import { district, imageRef, money, num, optText, pageQuery, text, wholeKg } from "../../validators/common";
 
-const dateStr = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD.").refine((v) => !Number.isNaN(Date.parse(`${v}T00:00:00+06:00`)), "Invalid date.");
+export const dateStr = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD.").refine((v) => !Number.isNaN(Date.parse(`${v}T00:00:00+06:00`)), "Invalid date.");
 
 export const batchListQuery = z.object({
   q: z.string().max(80).optional(),
