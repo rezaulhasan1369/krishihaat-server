@@ -17,7 +17,7 @@ export const BATCH_TRANSITIONS: Record<BatchStatus, readonly BatchStatus[]> = {
 
 export const ORDER_STATUSES = ["pending", "confirmed", "dispatched", "delivered", "failed", "cancelled"] as const;
 export type OrderStatus = (typeof ORDER_STATUSES)[number];
-export const PAYMENT_STATES = ["unpaid", "paid", "refund_pending"] as const;
+export const PAYMENT_STATES = ["unpaid", "paid", "refund_pending", "refunded"] as const;
 export type PaymentState = (typeof PAYMENT_STATES)[number];
 
 /** INITIATED is internal (gateway session created, no result yet). The UI only knows VALID/FAILED/CANCELLED. */
@@ -38,3 +38,20 @@ export const DISTRICTS = [
   "Pirojpur","Rajbari","Rajshahi","Rangamati","Rangpur","Satkhira","Shariatpur","Sherpur","Sirajganj","Sunamganj",
   "Sylhet","Tangail","Thakurgaon","Chapai Nawabganj",
 ] as const;
+
+/** Where a payment record came from. Only "sandbox" and "live" are gateway-verified; "synthetic" is seed/demo data. */
+export const PAYMENT_SOURCES = ["synthetic", "sandbox", "live"] as const;
+export type PaymentSource = (typeof PAYMENT_SOURCES)[number];
+/**
+ * What happened to money the gateway reports as captured (gatewayStatus = VALID):
+ *  allocated   - this payment confirmed the order and committed the inventory (at most one per order)
+ *  duplicate   - captured, but the order was already paid by another attempt -> refund/reconciliation required
+ *  unallocated - captured, but could not be applied (inventory/operator/order no longer eligible, amount mismatch) -> refund required
+ *  none        - nothing captured (initiated / failed / cancelled)
+ */
+export const ALLOCATIONS = ["none", "allocated", "duplicate", "unallocated"] as const;
+export type Allocation = (typeof ALLOCATIONS)[number];
+
+/** Revenue definitions. Verified = gateway-captured, allocated to an order, not refunded, not synthetic. Demo = the same for seeded rows. */
+export const VERIFIED_REVENUE = { gatewayStatus: "VALID", allocation: "allocated", refundStatus: "none", source: { $ne: "synthetic" } } as const;
+export const DEMO_REVENUE = { gatewayStatus: "VALID", allocation: "allocated", refundStatus: "none", source: "synthetic" } as const;

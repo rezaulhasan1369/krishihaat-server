@@ -68,6 +68,7 @@ export const orderCtl = {
 export const paymentCtl = {
   mine: h(async (req) => ok(await payments.listMyPayments(me(req).id, parse(S.paymentListQuery, req.query)))),
   admin: h(async (req) => ok(await payments.listAllPayments(parse(S.paymentListQuery, req.query)))),
+  reconcileRefund: h(async (req) => { const b = parse(S.refundReconcile, req.body); return ok(await payments.markRefundReconciled(me(req).id, String(req.params.id), b.refundRef, b.note)); }),
   get: h(async (req) => ok(await payments.getPayment(me(req), id(req)))),
 };
 

@@ -107,7 +107,7 @@ export async function runSeed(opts: { anchor?: string } = {}): Promise<SeedRepor
       transactionId: `KH-DEMO-${o.key.toUpperCase()}`, orderId: _id, batchId: batchIds.get(o.batch), buyerId: userIds.get(o.buyer), operatorId: userIds.get(b[11]),
       amount, currency: "BDT", method: PAY_METHODS[pi++ % PAY_METHODS.length], gatewayStatus: gateway, verifiedAt: new Date(createdAt.getTime() + 4 * 60_000),
       refundStatus: o.pay === "refund_pending" ? "pending" : "none", failureReason: gateway === "FAILED" ? "DEMO_GATEWAY_FAILED" : undefined,
-      synthetic: true, isDemo: true, createdAt, updatedAt: createdAt } }, { upsert: true, timestamps: false });
+      source: "synthetic", synthetic: true, allocation: gateway === "VALID" ? (o.pay === "refund_pending" ? "unallocated" : "allocated") : "none", isDemo: true, createdAt, updatedAt: createdAt } }, { upsert: true, timestamps: false });
     created.payments += pr.upsertedCount;
   }
   return { users: await User.countDocuments({ isDemo: true }), crops: await Crop.countDocuments({ isDemo: true }), batches: await Batch.countDocuments({ isDemo: true }), orders: await Order.countDocuments({ isDemo: true }), payments: await Payment.countDocuments({ isDemo: true }), created, credentialsFile: creds[0] };

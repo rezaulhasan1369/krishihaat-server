@@ -2,6 +2,7 @@ import type { CropCategory } from "../constants";
 import { Batch, Crop } from "../models";
 import { conflict, notFound } from "../utils/errors";
 import { escapeRegex, oid } from "../utils/helpers";
+import { inTx } from "../utils/tx";
 import { toCropDto } from "./dto";
 
 async function inUseSet(ids: unknown[]): Promise<Set<string>> {
@@ -49,11 +50,13 @@ export async function updateCrop(id: string, patch: Record<string, unknown>) {
 /** Policy: a crop referenced by any batch (any status) can only be deactivated, never deleted. */
 export async function deleteCrop(id: string) {
   const _id = oid(id, "Crop");
-  const crop = await Crop.findById(_id).lean();
-  if (!crop) throw notFound("Crop");
-  if (await Batch.exists({ cropId: _id })) {
-    throw conflict("This crop is used by existing harvest batches and cannot be deleted. Deactivate it instead.");
-  }
-  await Crop.deleteOne({ _id });
+  await inTx(async (session) => {
+    const crop = await Crop.findById(_id, null, { session }).lean();
+    if (!crop) throw notFound("Crop");
+    if (await Batch.exists({ cropId: _id }).session(session)) {
+      throw conflict("This crop is used by existing harvest batches and cannot be deleted. Deactivate it instead.");
+    }
+    await Crop.deleteOne({ _id }, { session });
+  });
   return { deleted: true };
 }

@@ -57,7 +57,8 @@ async function build(db: import("mongodb").Db) {
           audience: "krishihaat-api",
           expirationTime: "15m",
           getSubject: ({ user }) => user.id,
-          definePayload: ({ user }) => ({ role: (user as { role?: string }).role ?? "user" }), // advisory only; role is always re-read from the database
+          // role is advisory only (always re-read from the database); sid ties the JWT to its session so logout/suspension revoke it immediately.
+          definePayload: ({ user, session }) => ({ role: (user as { role?: string }).role ?? "user", sid: (session as { id?: string } | undefined)?.id }),
         },
       }),
     ],

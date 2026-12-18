@@ -1,5 +1,5 @@
 import { Schema, model, models, type InferSchemaType, type Model, type Types } from "mongoose";
-import { CURRENCY, GATEWAY_STATUSES, REFUND_STATUSES } from "../constants";
+import { ALLOCATIONS, CURRENCY, GATEWAY_STATUSES, PAYMENT_SOURCES, REFUND_STATUSES } from "../constants";
 
 const paymentSchema = new Schema(
   {
@@ -18,19 +18,32 @@ const paymentSchema = new Schema(
     refundStatus: { type: String, enum: REFUND_STATUSES, default: "none", required: true },
     refundRef: { type: String, maxlength: 120 },
     refundedAt: { type: Date },
-    /** true => created by seed or an internal test; never a gateway-verified transaction. */
+    /** Amount/currency the gateway reports as captured (may differ from `amount`, the amount we expected). */
+    capturedAmount: { type: Number, min: 0 },
+    capturedCurrency: { type: String, maxlength: 8 },
+    /** Allocation of captured money to the order (see constants.ALLOCATIONS). */
+    allocation: { type: String, enum: ALLOCATIONS, default: "none", required: true },
+    /** synthetic = seed/demo; sandbox = SSLCommerz sandbox (no real money); live = real money (never enabled in this assignment). */
+    source: { type: String, enum: PAYMENT_SOURCES, default: "sandbox", required: true },
+    /** Reconciliation trail for a manually confirmed refund (never set automatically). */
+    reconciledBy: { type: Schema.Types.ObjectId, ref: "User" },
+    reconcileNote: { type: String, maxlength: 300 },
+    /** Legacy flag kept in step with source === "synthetic". */
     synthetic: { type: Boolean, default: false },
     isDemo: { type: Boolean, default: false },
   },
   { collection: "payments", timestamps: true, versionKey: false },
 );
 paymentSchema.index({ transactionId: 1 }, { unique: true, name: "uniq_transaction" });
-// At most ONE successful payment per order: second VALID insert/update is rejected by the database.
-paymentSchema.index({ orderId: 1 }, { unique: true, partialFilterExpression: { gatewayStatus: "VALID" }, name: "uniq_valid_per_order" });
+// Every verified capture stays recorded (several VALID rows per order are possible), but at most ONE of them may be
+// allocated to the order / consume inventory. This index is the database-level guarantee behind that invariant.
+paymentSchema.index({ orderId: 1 }, { unique: true, partialFilterExpression: { allocation: "allocated" }, name: "uniq_allocated_per_order" });
+paymentSchema.index({ source: 1, gatewayStatus: 1, allocation: 1 }, { name: "source_state" });
 paymentSchema.index({ orderId: 1, createdAt: -1 }, { name: "order_created" });
 paymentSchema.index({ buyerId: 1, createdAt: -1 }, { name: "buyer_created" });
 paymentSchema.index({ operatorId: 1, createdAt: -1 }, { name: "operator_created" });
 paymentSchema.index({ gatewayStatus: 1, refundStatus: 1, createdAt: -1 }, { name: "reconcile" });
+paymentSchema.pre("validate", function () { this.synthetic = this.source === "synthetic"; });
 
 export type PaymentDoc = InferSchemaType<typeof paymentSchema> & { _id: Types.ObjectId; createdAt: Date; updatedAt: Date };
 export const Payment: Model<PaymentDoc> = (models.Payment as Model<PaymentDoc>) ?? model<PaymentDoc>("Payment", paymentSchema);

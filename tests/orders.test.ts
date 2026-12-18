@@ -156,9 +156,9 @@ test("B45 duplicate transaction, duplicate callback, amount and concurrency prot
   assert.equal(conflicting.outcome, "duplicate", "a later FAILED cannot undo a VALID");
   assert.equal((await Order.findById(o.id).lean())!.paymentState, "paid");
 
-  // (b) database-level uniqueness: transactionId, and a single VALID payment per order
+  // (b) database-level uniqueness: transactionId, and a single ALLOCATED payment per order (CP-04: captures stay recorded, allocation is unique)
   await assert.rejects(Payment.create({ ...(await Payment.findById(p._id).lean())!, _id: new mongoose.Types.ObjectId(), orderId: o.id, batchId: b.id }), /E11000|duplicate/);
-  await assert.rejects(Payment.create({ transactionId: "KH-OTHER-TX", orderId: o.id, batchId: b.id, buyerId: buyer.id, operatorId: op.id, amount: o.amount, gatewayStatus: "VALID" }), /E11000|duplicate/);
+  await assert.rejects(Payment.create({ transactionId: "KH-OTHER-TX", orderId: o.id, batchId: b.id, buyerId: buyer.id, operatorId: op.id, amount: o.amount, gatewayStatus: "VALID", allocation: "allocated" }), /E11000|duplicate/);
 
   // (c) amount mismatch is never confirmed
   const b2 = await mkBatch({ totalKg: 100 });

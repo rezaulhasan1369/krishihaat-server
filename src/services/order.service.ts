@@ -3,6 +3,7 @@ import { Batch, Order, Payment, User, type OrderDoc } from "../models";
 import type { AuthUser } from "../middleware/auth";
 import { AppError, conflict, forbidden, invalidState, notFound } from "../utils/errors";
 import { dhakaDayKey, oid, pageOf, round2 } from "../utils/helpers";
+import { inTx } from "../utils/tx";
 import { batchById } from "./batch.service";
 import { toOrderDto } from "./dto";
 
@@ -13,29 +14,47 @@ const MAX_OPEN_PENDING_PER_BATCH = 5;
  * the request body carries no price, total, status or payment fields. Pending orders do NOT reserve stock;
  * stock is committed atomically only when a verified payment is applied (payment.service.applyGatewayResult).
  */
-export async function createOrder(buyer: AuthUser, input: { batchId: string; quantityKg: number; deliveryAddress: string; deliveryDistrict: string; contactName: string; contactPhone: string }) {
-  const batch = await Batch.findById(oid(input.batchId, "Batch")).lean();
-  if (!batch) throw new AppError("VALIDATION_ERROR", "The selected harvest batch does not exist.", [{ path: "batchId", message: "Unknown batch." }]);
-  const operator = await User.findById(batch.operatorId, { status: 1, verified: 1 }).lean();
-  const unavailable = (why: string) => invalidState(`This batch cannot accept orders: ${why}.`);
-  if (batch.status !== "open") throw unavailable(`it is ${batch.status}`);
-  if (!operator || operator.status !== "active" || !operator.verified) throw unavailable("the operator is not currently active");
-  if (dhakaDayKey(batch.harvestDate) < dhakaDayKey()) throw unavailable("the harvest date has passed");
-  const remaining = round2(batch.totalKg - batch.soldKg);
-  if (remaining <= 0) throw unavailable("it is sold out");
-  const fail = (msg: string) => new AppError("VALIDATION_ERROR", msg, [{ path: "quantityKg", message: msg }]);
-  if (input.quantityKg < batch.minOrderKg) throw fail(`The minimum order for this batch is ${batch.minOrderKg} kg.`);
-  if (input.quantityKg > remaining) throw fail(`Only ${remaining} kg is still available.`);
-  const stale = await Order.countDocuments({ buyerId: oid(buyer.id), batchId: batch._id, status: "pending", paymentState: "unpaid" });
-  if (stale >= MAX_OPEN_PENDING_PER_BATCH) throw conflict("You already have several unpaid orders for this batch. Pay or cancel them first.");
-
-  const amount = round2(input.quantityKg * batch.pricePerKg + batch.deliveryCharge);
-  const doc = await Order.create({
-    buyerId: oid(buyer.id), batchId: batch._id, operatorId: batch.operatorId, batchTitle: batch.title,
-    contactName: input.contactName, contactPhone: input.contactPhone, deliveryAddress: input.deliveryAddress, deliveryDistrict: input.deliveryDistrict,
-    quantityKg: input.quantityKg, unitPrice: batch.pricePerKg, deliveryCharge: batch.deliveryCharge, amount, status: "pending", paymentState: "unpaid",
-  });
-  return toOrderDto(doc.toObject());
+export async function createOrder(buyer: AuthUser, input: { batchId: string; quantityKg: number; deliveryAddress: string; deliveryDistrict: string; contactName: string; contactPhone: string; requestKey?: string }) {
+  const buyerOid = oid(buyer.id);
+  if (input.requestKey) {
+    const prior = await Order.findOne({ buyerId: buyerOid, requestKey: input.requestKey }).lean();
+    if (prior) return { ...toOrderDto(prior), idempotentReplay: true };
+  }
+  try {
+    return await inTx(async (session) => {
+      const batch = await Batch.findById(oid(input.batchId, "Batch"), null, { session }).lean();
+      if (!batch) throw new AppError("VALIDATION_ERROR", "The selected harvest batch does not exist.", [{ path: "batchId", message: "Unknown batch." }]);
+      const operator = await User.findById(batch.operatorId, { status: 1, verified: 1 }, { session }).lean();
+      const unavailable = (why: string) => invalidState(`This batch cannot accept orders: ${why}.`);
+      if (batch.status !== "open") throw unavailable(`it is ${batch.status}`);
+      if (!operator || operator.status !== "active" || !operator.verified) throw unavailable("the operator is not currently active");
+      if (dhakaDayKey(batch.harvestDate) < dhakaDayKey()) throw unavailable("the harvest date has passed");
+      const remaining = round2(batch.totalKg - batch.soldKg);
+      if (remaining <= 0) throw unavailable("it is sold out");
+      const fail = (msg: string) => new AppError("VALIDATION_ERROR", msg, [{ path: "quantityKg", message: msg }]);
+      if (input.quantityKg < batch.minOrderKg) throw fail(`The minimum order for this batch is ${batch.minOrderKg} kg.`);
+      if (input.quantityKg > remaining) throw fail(`Only ${remaining} kg is still available.`);
+      const stale = await Order.countDocuments({ buyerId: buyerOid, batchId: batch._id, status: { $in: ["pending", "failed"] }, paymentState: "unpaid" }, { session });
+      if (stale >= MAX_OPEN_PENDING_PER_BATCH) throw conflict("You already have several unpaid orders for this batch. Pay or cancel them first.");
+      // Touch the parent so a concurrent delete of this batch (or of the operator-visible state) conflicts instead of orphaning the order.
+      const touched = await Batch.updateOne({ _id: batch._id, status: "open" }, { $currentDate: { updatedAt: true } }, { session });
+      if (!touched.matchedCount) throw unavailable("it is no longer open");
+      const amount = round2(input.quantityKg * batch.pricePerKg + batch.deliveryCharge);
+      const [doc] = await Order.create([{
+        buyerId: buyerOid, batchId: batch._id, operatorId: batch.operatorId, batchTitle: batch.title,
+        contactName: input.contactName, contactPhone: input.contactPhone, deliveryAddress: input.deliveryAddress, deliveryDistrict: input.deliveryDistrict,
+        quantityKg: input.quantityKg, unitPrice: batch.pricePerKg, deliveryCharge: batch.deliveryCharge, amount, status: "pending", paymentState: "unpaid",
+        ...(input.requestKey ? { requestKey: input.requestKey } : {}),
+      }], { session });
+      return toOrderDto(doc.toObject());
+    });
+  } catch (e) {
+    if ((e as { code?: number }).code === 11000 && input.requestKey) {
+      const prior = await Order.findOne({ buyerId: buyerOid, requestKey: input.requestKey }).lean();
+      if (prior) return { ...toOrderDto(prior), idempotentReplay: true };
+    }
+    throw e;
+  }
 }
 
 async function rows(filter: FilterQuery<OrderDoc>, page: number, perPage: number) {
@@ -77,7 +96,7 @@ export async function changeOrderStatus(actor: AuthUser, id: string, to: "cancel
   let filter: FilterQuery<OrderDoc>;
   if (to === "cancelled") {
     if (!(mine || actor.role === "admin")) throw forbidden("Only the buyer or an administrator can cancel an order.");
-    filter = { _id: o._id, status: "pending", paymentState: "unpaid" };
+    filter = { _id: o._id, status: { $in: ["pending", "failed"] }, paymentState: "unpaid" };
   } else if (to === "dispatched") {
     if (!(owner || actor.role === "admin")) throw forbidden("Only the batch operator can dispatch an order.");
     filter = { _id: o._id, status: "confirmed", paymentState: "paid" };

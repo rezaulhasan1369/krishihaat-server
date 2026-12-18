@@ -18,11 +18,14 @@ const orderSchema = new Schema(
     amount: { type: Number, required: true, min: 0 },
     status: { type: String, enum: ORDER_STATUSES, default: "pending", required: true },
     paymentState: { type: String, enum: PAYMENT_STATES, default: "unpaid", required: true },
+    /** Client-generated idempotency key: a repeated submit (double click / refresh / retry) returns the same order. */
+    requestKey: { type: String, maxlength: 64 },
     isDemo: { type: Boolean, default: false },
   },
   { collection: "orders", timestamps: true, versionKey: false },
 );
 orderSchema.index({ buyerId: 1, createdAt: -1 }, { name: "buyer_created" });
+orderSchema.index({ buyerId: 1, requestKey: 1 }, { unique: true, partialFilterExpression: { requestKey: { $type: "string" } }, name: "uniq_buyer_request" });
 orderSchema.index({ batchId: 1, createdAt: -1 }, { name: "batch_created" });
 orderSchema.index({ operatorId: 1, createdAt: -1 }, { name: "operator_created" });
 orderSchema.index({ status: 1, paymentState: 1 }, { name: "status_payment" });

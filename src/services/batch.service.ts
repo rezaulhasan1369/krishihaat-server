@@ -5,6 +5,7 @@ import type { AuthUser } from "../middleware/auth";
 import { AppError, conflict, forbidden, invalidState, notFound } from "../utils/errors";
 import { dhakaDayKey, escapeRegex, oid, pageOf, round2, startOfDhakaDay } from "../utils/helpers";
 import { toBatchDto, toOrderDto } from "./dto";
+import { inTx } from "../utils/tx";
 
 /** Joins crop + operator onto batches. Pure database work; no in-memory collection scans. */
 export const batchLookup: PipelineStage[] = [
@@ -104,8 +105,13 @@ export async function createBatch(actor: AuthUser, input: { cropId: string; harv
   const crop = await Crop.findById(oid(input.cropId, "Crop")).lean();
   if (!crop) throw new AppError("VALIDATION_ERROR", "The selected crop does not exist.", [{ path: "cropId", message: "Unknown crop." }]);
   if (!crop.active) throw new AppError("VALIDATION_ERROR", "The selected crop is inactive.", [{ path: "cropId", message: "Crop is inactive." }]);
-  const doc = await Batch.create({ ...input, cropId: crop._id, harvestDate: harvestDateOf(input.harvestDate), operatorId: oid(actor.id), soldKg: 0, status: "open" });
-  return (await oneJoined(doc._id))!;
+  const id = await inTx(async (session) => {
+    const c = await Crop.findOneAndUpdate({ _id: oid(input.cropId, "Crop"), active: true }, { $currentDate: { updatedAt: true } }, { session }); // touch: a concurrent crop delete/deactivate conflicts
+    if (!c) throw new AppError("VALIDATION_ERROR", "The selected crop is no longer available.", [{ path: "cropId", message: "Crop unavailable." }]);
+    const [doc] = await Batch.create([{ ...input, cropId: crop._id, harvestDate: harvestDateOf(input.harvestDate), operatorId: oid(actor.id), soldKg: 0, status: "open" }], { session });
+    return doc._id;
+  });
+  return (await oneJoined(id))!;
 }
 
 async function ownedBatch(actor: AuthUser, id: string) {
@@ -139,8 +145,11 @@ export async function updateBatch(actor: AuthUser, id: string, patch: { harvestD
 export async function deleteBatch(actor: AuthUser, id: string) {
   const b = await ownedBatch(actor, id);
   if (b.status !== "open" || b.soldKg > 0) throw invalidState("Only open batches with no sold quantity can be deleted.");
-  if (await Order.exists({ batchId: b._id })) throw conflict("This batch has orders and cannot be deleted. Cancel it instead.");
-  await Batch.deleteOne({ _id: b._id, status: "open", soldKg: 0 });
+  await inTx(async (session) => {
+    if (await Order.exists({ batchId: b._id }).session(session)) throw conflict("This batch has orders and cannot be deleted. Cancel it instead.");
+    const r = await Batch.deleteOne({ _id: b._id, status: "open", soldKg: 0 }, { session });
+    if (!r.deletedCount) throw conflict("The batch changed. Please reload.");
+  });
   return { deleted: true };
 }
 
@@ -165,7 +174,7 @@ export async function changeBatchStatus(actor: AuthUser, id: string, to: BatchSt
         const paidIds = paid.map((o) => o._id);
         await Order.updateMany({ _id: { $in: paidIds } }, { $set: { status: "cancelled", paymentState: "refund_pending" } }, { session });
         await Payment.updateMany({ orderId: { $in: paidIds }, gatewayStatus: "VALID", refundStatus: "none" }, { $set: { refundStatus: "pending" } }, { session });
-        await Order.updateMany({ batchId: b._id, status: "pending" }, { $set: { status: "cancelled" } }, { session });
+        await Order.updateMany({ batchId: b._id, status: { $in: ["pending", "failed"] }, paymentState: "unpaid" }, { $set: { status: "cancelled" } }, { session });
       }
     });
   } finally {

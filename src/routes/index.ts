@@ -46,6 +46,7 @@ router.patch("/orders/:id/status", authenticate, orderCtl.status);
 // Payments (read-only; payment initiation/callbacks arrive in CP-04)
 router.get("/payments/me", ...buyer, paymentCtl.mine);
 router.get("/admin/payments", ...admin, paymentCtl.admin);
+router.post("/admin/payments/:id/reconcile-refund", ...admin, paymentCtl.reconcileRefund);
 router.get("/payments/:id", authenticate, paymentCtl.get);
 
 // Dashboards

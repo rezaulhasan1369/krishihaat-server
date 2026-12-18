@@ -8,6 +8,11 @@ const required = (name: string): string => {
 const optional = (name: string): string | undefined => process.env[name]?.trim() || undefined;
 const list = (name: string): string[] =>
   (process.env[name] ?? "").trim().split(",").map((s) => s.trim().replace(/\/$/, "")).filter(Boolean);
+const trimSlash = (v: string | undefined) => (v ? v.replace(/\/+$/, "") : v);
+const loopbackOverride = (name: string): string | undefined => {
+  const v = optional(name);
+  return v && process.env.NODE_ENV !== "production" && /^http:\/\/(127\.0\.0\.1|localhost)(:[0-9]+)?$/.test(v) ? v : undefined;
+};
 const int = (name: string, fallback: number): number => {
   const n = Number(process.env[name]);
   return Number.isFinite(n) && n > 0 ? n : fallback;
@@ -41,6 +46,32 @@ export const env = {
     get clientSecret() { return optional("GOOGLE_CLIENT_SECRET"); },
     get enabled() { return !!(optional("GOOGLE_CLIENT_ID") && optional("GOOGLE_CLIENT_SECRET")); },
   },
+  /** Public base URL of THIS API as the payment gateway and browsers reach it (callbacks/IPN). Must be publicly reachable. */
+  get apiPublicUrl(): string | undefined { return trimSlash(optional("API_PUBLIC_URL")); },
+  /** Frontend origin the browser is sent back to after a payment (must be one of CLIENT_URL). */
+  get paymentReturnUrl(): string {
+    const want = trimSlash(optional("PAYMENT_RETURN_URL"));
+    if (want && list("CLIENT_URL").includes(want)) return want;
+    return list("CLIENT_URL").find((o) => o.startsWith("https://")) ?? list("CLIENT_URL")[0] ?? "http://localhost:3000";
+  },
+  sslcommerz: {
+    get storeId() { return optional("SSLCOMMERZ_STORE_ID"); },
+    get storePassword() { return optional("SSLCOMMERZ_STORE_PASSWORD"); },
+    /** Live mode is deliberately NOT supported in this assignment: any value other than "false"/unset disables the integration. */
+    get isLive() { return (optional("SSLCOMMERZ_IS_LIVE") ?? "false").toLowerCase() !== "false"; },
+    get enabled() { return !!(optional("SSLCOMMERZ_STORE_ID") && optional("SSLCOMMERZ_STORE_PASSWORD")) && !this.isLive; },
+    /** Test seam: only honoured for a loopback http URL outside production (the local mock gateway used by tests). */
+    get baseOverride() { return loopbackOverride("SSLCOMMERZ_API_BASE"); },
+  },
+  gemini: {
+    get apiKey() { return optional("GEMINI_API_KEY"); },
+    get model() { return optional("GEMINI_MODEL") ?? "gemini-2.5-flash"; },
+    get baseOverride() { return loopbackOverride("GEMINI_API_BASE"); },
+  },
+  imgbb: {
+    get apiKey() { return optional("IMGBB_API_KEY"); },
+    get baseOverride() { return loopbackOverride("IMGBB_API_BASE"); },
+  },
   /** Rate limits (requests per window). Overridable so tests can exercise 429. */
   rateLimit: {
     enabled: process.env.RATE_LIMIT_ENABLED !== "false",
@@ -49,5 +80,5 @@ export const env = {
     apiMax: int("RATE_LIMIT_API_MAX", 300),
     writeMax: int("RATE_LIMIT_WRITE_MAX", 60),
   },
-  version: "0.3.0",
+  version: "0.4.0",
 };

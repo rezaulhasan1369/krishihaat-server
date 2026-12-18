@@ -1,4 +1,5 @@
 import type { NextFunction, Request, RequestHandler, Response } from "express";
+import mongoose from "mongoose";
 import { getAuth } from "../auth/auth";
 import type { Role } from "../constants";
 import { User, type UserDoc } from "../models";
@@ -29,7 +30,12 @@ async function resolveUserId(req: Request): Promise<string | null> {
     // Signed JWT (issued by GET /api/auth/token): verify signature, issuer, audience and expiry.
     const payload = await auth.api.verifyJWT({ body: { token: bearer } }).then((r) => r?.payload ?? null).catch(() => null);
     const sub = payload && typeof payload.sub === "string" ? payload.sub : null;
-    return sub && isId(sub) ? sub : null;
+    const sid = payload && typeof payload.sid === "string" ? payload.sid : null;
+    if (!sub || !isId(sub) || !sid) return null; // tokens without a session binding are not accepted
+    // R04: the JWT is only as alive as its session. Logout, suspension (sessions deleted) and expiry revoke it immediately.
+    const live = await mongoose.connection.db!.collection("session").findOne({ _id: (isId(sid) ? new mongoose.Types.ObjectId(sid) : sid) as never, expiresAt: { $gt: new Date() } }, { projection: { userId: 1 } });
+    if (!live || String(live.userId) !== sub) return null;
+    return sub;
   }
   const session = await auth.api.getSession({ headers: toHeaders(req.headers) }).catch(() => null);
   return session?.user?.id ?? null;

@@ -47,7 +47,7 @@ test("B46 buyer dashboard calculations reconcile with the records", async () => 
   assert.equal(s.totalSpent, 1060); assert.equal(s.totalKg, 5); assert.equal(s.totalOrders, 6);
   assert.ok(r.body.data.recentOrders.length <= 5 && r.body.data.recentPayments.every((p: { status: string }) => p.status !== "INITIATED"));
   const empty = (await buyerNew.agent.get("/api/dashboard/user")).body.data;
-  assert.deepEqual(empty.stats, { totalOrders: 0, activeOrders: 0, totalKg: 0, totalSpent: 0 });
+  assert.deepEqual(empty.stats, { totalOrders: 0, activeOrders: 0, totalKg: 0, totalSpent: 0, demoSpent: 0 });
   assert.equal(empty.recentOrders.length, 0);
 });
 
@@ -77,15 +77,20 @@ test("B48 admin aggregation and reconciliation (stats, revenue by category, orde
   assert.equal(d.totalBuyers, users.filter((u) => u.role === "user").length);
   assert.equal(d.pendingVerification, users.filter((u) => u.role === "operator" && !u.verified && u.status === "active").length);
   assert.equal(d.totalBatches, batches.length); assert.equal(d.totalOrders, orders.length);
-  const valid = pays.filter((p) => p.gatewayStatus === "VALID" && p.refundStatus === "none");
+  // CP-04: verified revenue = captured + allocated + not refunded + NOT synthetic; seeded demo money is reported separately.
+  const valid = pays.filter((p) => p.gatewayStatus === "VALID" && p.allocation === "allocated" && p.refundStatus === "none" && p.source !== "synthetic");
+  const demo = pays.filter((p) => p.gatewayStatus === "VALID" && p.allocation === "allocated" && p.refundStatus === "none" && p.source === "synthetic");
   assert.equal(d.validRevenue, money(valid.reduce((a, p) => a + p.amount, 0)));
+  assert.equal(d.demoRevenue, money(demo.reduce((a, p) => a + p.amount, 0)));
 
   const a = (await admin.agent.get("/api/dashboard/admin/analytics?months=6")).body.data;
   const batchCrop = new Map<string, string>(batches.map((b) => [String(b._id), String(b.cropId)]));
   const crops = new Map<string, string>((await Crop.find().lean()).map((c) => [String(c._id), String(c.category)]));
   const byCat = new Map<string, number>();
-  for (const p of valid) { const c = crops.get(batchCrop.get(String(p.batchId))!)!; byCat.set(c, (byCat.get(c) ?? 0) + p.amount); }
+  const demoByCat = new Map<string, number>();
+  for (const p of [...valid, ...demo]) { const c = crops.get(batchCrop.get(String(p.batchId))!)!; const m = p.source === "synthetic" ? demoByCat : byCat; m.set(c, (m.get(c) ?? 0) + p.amount); byCat.has(c) || byCat.set(c, 0); }
   assert.deepEqual(Object.fromEntries(a.revenueByCategory.map((x: { category: string; revenue: number }) => [x.category, x.revenue])), Object.fromEntries([...byCat].map(([k, v]) => [k, money(v)])));
+  assert.deepEqual(Object.fromEntries(a.revenueByCategory.map((x: { category: string; demoRevenue: number }) => [x.category, x.demoRevenue])), Object.fromEntries([...byCat.keys()].map((k) => [k, money(demoByCat.get(k) ?? 0)])));
   assert.equal(money(a.revenueByCategory.reduce((s: number, x: { revenue: number }) => s + x.revenue, 0)), d.validRevenue, "chart total == headline revenue");
   assert.equal(a.ordersOverTime.length, 6);
   const keys = a.ordersOverTime.map((x: { key: string }) => x.key);
