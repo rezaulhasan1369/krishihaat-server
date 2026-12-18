@@ -5,8 +5,8 @@ import { after, before, test } from "node:test";
 import mongoose from "mongoose";
 import request from "supertest";
 import { Batch, Order, Payment } from "../src/models";
-import { createPaymentRecord } from "../src/services/payment.service";
-import { reconcilePending, reconcileTransaction } from "../src/services/gateway.service";
+import { createPaymentRecord } from "../src/modules/payment/payment.service";
+import { reconcilePending, reconcileTransaction } from "../src/modules/payment/gateway.service";
 import { ORIGIN, app, batchBody, boot, cleanup, makeAdmin, makeVerifiedOperator, newCrop, orderBody, register, type Actor } from "./helpers";
 
 /**

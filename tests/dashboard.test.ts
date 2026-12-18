@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import mongoose from "mongoose";
 import { Batch, Crop, Order, Payment, User } from "../src/models";
-import { applyGatewayResult, createPaymentRecord } from "../src/services/payment.service";
+import { applyGatewayResult, createPaymentRecord } from "../src/modules/payment/payment.service";
 import { ORIGIN, batchBody, boot, cleanup, makeAdmin, makeVerifiedOperator, money, newCrop, orderBody, register, type Actor } from "./helpers";
 
 let admin: Actor, op: Actor, buyer: Actor, buyerNew: Actor;

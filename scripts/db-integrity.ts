@@ -6,7 +6,7 @@
 import mongoose from "mongoose";
 import { connectDatabase } from "../src/config/database";
 import { Batch, Crop, Order, Payment, User } from "../src/models";
-import { adminDashboard } from "../src/services/dashboard.service";
+import { adminDashboard } from "../src/modules/analytics/analytics.service";
 
 interface Check { id: string; name: string; violations: string[]; checked: number }
 const checks: Check[] = [];

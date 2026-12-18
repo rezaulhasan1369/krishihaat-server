@@ -1,13 +1,13 @@
 import cors from "cors";
 import express from "express";
 import helmet from "helmet";
-import { getAuth } from "./auth/auth";
+import { getAuth } from "./modules/auth/auth";
 import { env } from "./config/env";
 import { originGuard } from "./middleware/csrf";
 import { withDatabase } from "./middleware/db";
 import { errorHandler, notFound } from "./middleware/error";
 import { createLimiters } from "./middleware/rateLimit";
-import { gatewayCtl } from "./controllers";
+import { gatewayCtl } from "./modules/payment/payment.controller";
 import routes from "./routes";
 import { sendSuccess } from "./utils/response";
 

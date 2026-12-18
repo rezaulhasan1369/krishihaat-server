@@ -3,7 +3,7 @@ import { after, before, test } from "node:test";
 import mongoose from "mongoose";
 import request from "supertest";
 import { Batch, Order, Payment } from "../src/models";
-import { applyGatewayResult, createPaymentRecord } from "../src/services/payment.service";
+import { applyGatewayResult, createPaymentRecord } from "../src/modules/payment/payment.service";
 import { seedId } from "../scripts/seed/run";
 import { ORIGIN, app, batchBody, boot, cleanup, makeAdmin, makeVerifiedOperator, money, newCrop, orderBody, register, type Actor } from "./helpers";
 

@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { Types } from "mongoose";
-import { getAuth } from "../../src/auth/auth";
+import { getAuth } from "../../src/modules/auth/auth";
 import { connectDatabase, ensureIndexes } from "../../src/config/database";
 import { Batch, Crop, Order, Payment, User } from "../../src/models";
 import { round2 } from "../../src/utils/helpers";

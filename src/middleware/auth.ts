@@ -1,6 +1,6 @@
 import type { NextFunction, Request, RequestHandler, Response } from "express";
 import mongoose from "mongoose";
-import { getAuth } from "../auth/auth";
+import { getAuth } from "../modules/auth/auth";
 import type { Role } from "../constants";
 import { User, type UserDoc } from "../models";
 import { AppError, forbidden } from "../utils/errors";

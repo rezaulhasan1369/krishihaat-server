@@ -3,7 +3,7 @@ import { after, before, test } from "node:test";
 import mongoose from "mongoose";
 import request from "supertest";
 import { Batch, Crop, Order, Payment, User } from "../src/models";
-import { applyGatewayResult, createPaymentRecord, reconcileRefund } from "../src/services/payment.service";
+import { applyGatewayResult, createPaymentRecord, reconcileRefund } from "../src/modules/payment/payment.service";
 import { ORIGIN, app, batchBody, boot, cleanup, makeAdmin, makeVerifiedOperator, newCrop, orderBody, register, type Actor } from "./helpers";
 
 /** CP-04 Phase A regression tests (R01-R06). The gateway is the INTERNAL service contract driven with already-verified results. */
