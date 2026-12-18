@@ -20,8 +20,9 @@ const J = (t: request.Test) => t.set("Origin", ORIGIN);
 
 test("B23 crop creation (admin only, validated, unique name)", async () => {
   const name = `ZZ-TEST Crop create`;
-  const r = await J(admin.agent.post("/api/crops")).send({ name, category: "Vegetable", image: "https://example.com/a.webp", season: "Winter", description: "d" });
+  const r = await J(admin.agent.post("/api/crops")).send({ name, category: "Vegetable", image: "https://i.ibb.co/abc123/a.webp", season: "Winter", description: "d" });
   assert.equal(r.status, 201);
+  assert.equal((await J(admin.agent.post("/api/crops")).send({ name: "ZZ-TEST hotlink", category: "Vegetable", image: "https://example.com/a.webp" })).status, 400, "arbitrary third-party image hosts are rejected");
   assert.equal(r.body.data.name, name); assert.equal(r.body.data.active, true); assert.equal(r.body.data.inUse, false);
   assert.equal((await J(admin.agent.post("/api/crops")).send({ name: name.toLowerCase(), category: "Vegetable", image: "/images/a.webp" })).status, 409);
   assert.equal((await J(admin.agent.post("/api/crops")).send({ name: "ZZ-TEST x", category: "Metal", image: "/images/a.webp" })).status, 400);
