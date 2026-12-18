@@ -37,7 +37,7 @@ export function createApp(limits: { windowMs: number; authMax: number; apiMax: n
       credentials: true,
       methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
       allowedHeaders: ["Content-Type", "Authorization"],
-      exposedHeaders: ["set-auth-token"],
+      exposedHeaders: ["set-auth-token", "Content-Disposition"],
       maxAge: 600,
     }),
   );

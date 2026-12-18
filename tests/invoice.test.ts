@@ -76,6 +76,9 @@ test("I01 valid paid sandbox order: PDF download with the trusted amounts, ids a
   assert.match(r.headers["content-disposition"], /^attachment; filename="KrishiHaat-Invoice-KH-\d{8}-[A-F0-9]{6}\.pdf"$/);
   assert.match(r.headers["cache-control"], /private/); assert.match(r.headers["cache-control"], /no-store/);
   assert.equal(r.headers["x-content-type-options"], "nosniff");
+  // A cross-origin deployment (NEXT_PUBLIC_API_BASE_URL) can only read the filename if the header is CORS-exposed.
+  const cors = await binary(buyer.agent.get(`/api/orders/${o.orderId}/invoice`).set("Origin", ORIGIN));
+  assert.match(String(cors.headers["access-control-expose-headers"]), /Content-Disposition/i);
   const buf = r.body as Buffer; assertValidPdf(buf);
   assert.equal(Number(r.headers["content-length"]), buf.length);
   const s = text(buf);
