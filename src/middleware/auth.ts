@@ -72,12 +72,11 @@ export const requireRole = (...roles: Role[]): RequestHandler => (req, _res, nex
   next();
 };
 
-/** Operators must be admin-verified before publishing/modifying batches. Admins pass. */
+/** Only admin-verified operators may publish or modify batches. Administrators are deliberately NOT allowed to mutate batches (no impersonation of operators). */
 export const requireVerifiedOperator: RequestHandler = (req, _res, next) => {
   const u = req.user;
   if (!u) return next(new AppError("UNAUTHENTICATED", "Please log in to continue."));
-  if (u.role === "admin") return next();
-  if (u.role !== "operator") return next(forbidden("Only operators can manage harvest batches."));
+  if (u.role !== "operator") return next(forbidden("Only verified operators can manage harvest batches. Administrators have read-only access."));
   if (!u.verified) return next(new AppError("OPERATOR_NOT_VERIFIED", "Your operator account is awaiting admin verification."));
   next();
 };

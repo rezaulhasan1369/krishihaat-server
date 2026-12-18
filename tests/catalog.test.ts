@@ -72,6 +72,7 @@ test("B26 verified operator batch creation (+ validation)", async () => {
   await bad({ harvestDate: "2026-02-31x" }, "malformed date");
   await bad({ totalKg: -5 }, "negative total"); await bad({ totalKg: 0 }, "zero total");
   await bad({ pricePerKg: 0 }, "zero price"); await bad({ deliveryCharge: -1 }, "negative delivery");
+  await bad({ totalKg: 100.5 }, "fractional total"); await bad({ minOrderKg: 2.5 }, "fractional minimum");
   await bad({ minOrderKg: 500 }, "min > total"); await bad({ district: "Atlantis" }, "district"); await bad({ soldKg: 50 }, "mass assignment soldKg");
   await bad({ status: "delivered" }, "mass assignment status"); await bad({ operatorId: buyer.id }, "mass assignment operatorId");
   await bad({ title: "x".repeat(500) }, "oversize title");
@@ -110,7 +111,13 @@ test("B28 batch ownership enforcement", async () => {
   const mine = await op2.agent.get("/api/operator/batches");
   assert.ok(!mine.body.data.items.some((x: { id: string }) => x.id === b.id));
   assert.equal((await op.agent.get("/api/operator/batches")).body.data.items.some((x: { id: string }) => x.id === b.id), true);
-  assert.equal((await J(admin.agent.patch(`/api/batches/${b.id}`)).send({ description: "admin edit" })).status, 200, "admin may manage any batch");
+  // R12: an administrator is NOT an operator - every batch mutation is refused, but the batch stays readable.
+  assert.equal((await J(admin.agent.patch(`/api/batches/${b.id}`)).send({ description: "admin edit" })).status, 403, "admin cannot edit batches");
+  assert.equal((await J(admin.agent.patch(`/api/batches/${b.id}/status`)).send({ status: "cancelled" })).status, 403, "admin cannot change batch status");
+  assert.equal((await J(admin.agent.delete(`/api/batches/${b.id}`))).status, 403, "admin cannot delete batches");
+  assert.equal((await J(admin.agent.post("/api/batches")).send(batchBody("000000000000000000000000"))).status, 403, "admin cannot create batches");
+  assert.equal((await Batch.findById(b.id).lean())!.description !== "admin edit", true);
+  assert.equal((await admin.agent.get(`/api/batches/${b.id}`)).status, 200);
 });
 
 test("B29 batch update validation", async () => {

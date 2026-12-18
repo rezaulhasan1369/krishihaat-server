@@ -1,10 +1,10 @@
 import { z } from "zod";
 import { ORDER_STATUSES } from "../../constants";
-import { district, pageQuery, phone, qty, text } from "../../validators/common";
+import { district, pageQuery, phone, text, wholeKg } from "../../validators/common";
 
 export const orderCreate = z.object({
   batchId: z.string(),
-  quantityKg: qty,
+  quantityKg: wholeKg,
   deliveryAddress: text(5, 250),
   deliveryDistrict: district,
   contactName: text(2, 80),

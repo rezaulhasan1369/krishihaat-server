@@ -114,11 +114,13 @@ export async function createBatch(actor: AuthUser, input: { cropId: string; harv
   return (await oneJoined(id))!;
 }
 
-async function ownedBatch(actor: AuthUser, id: string) {
+/** Mutations require the owning operator. Read-only access (e.g. listing a batch's orders) may also be granted to administrators via allowAdminRead. */
+async function ownedBatch(actor: AuthUser, id: string, allowAdminRead = false) {
   const b = await Batch.findById(oid(id, "Batch")).lean();
   if (!b) throw notFound("Batch");
   // Ownership: an operator can only touch their own batches. A foreign batch id is reported as forbidden, not leaked.
-  if (actor.role !== "admin" && String(b.operatorId) !== actor.id) throw forbidden("You can only manage your own harvest batches.");
+  if (actor.role === "admin" && allowAdminRead) return b;
+  if (actor.role !== "operator" || String(b.operatorId) !== actor.id) throw forbidden("You can only manage your own harvest batches.");
   return b;
 }
 
@@ -184,7 +186,7 @@ export async function changeBatchStatus(actor: AuthUser, id: string, to: BatchSt
 }
 
 export async function listBatchOrders(actor: AuthUser, id: string) {
-  const b = await ownedBatch(actor, id);
+  const b = await ownedBatch(actor, id, true);
   const orders = await Order.find({ batchId: b._id }).sort({ createdAt: -1, _id: 1 }).lean();
   const buyers = await User.find({ _id: { $in: orders.map((o) => o.buyerId) } }, { name: 1, phone: 1 }).lean();
   const bm = new Map(buyers.map((u) => [String(u._id), u]));

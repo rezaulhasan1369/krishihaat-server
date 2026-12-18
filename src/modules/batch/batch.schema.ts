@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { BATCH_STATUSES, CROP_CATEGORIES } from "../../constants";
-import { district, imageRef, money, num, optText, pageQuery, qty, text } from "../../validators/common";
+import { district, imageRef, money, num, optText, pageQuery, text, wholeKg } from "../../validators/common";
 
 const dateStr = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD.").refine((v) => !Number.isNaN(Date.parse(`${v}T00:00:00+06:00`)), "Invalid date.");
 
@@ -27,9 +27,9 @@ const batchShape = {
   harvestDate: dateStr,
   district,
   image: imageRef,
-  totalKg: qty,
+  totalKg: wholeKg,
   pricePerKg: money(0.01),
-  minOrderKg: qty,
+  minOrderKg: wholeKg,
   deliveryCharge: money(0, 100000),
 };
 // Create applies defaults; update is built from the default-free shape so an omitted field is never silently reset.

@@ -26,18 +26,18 @@ const place = (who: Actor, batchId: string, over: Record<string, unknown> = {}) 
 
 test("B38 valid pending order creation (no stock is consumed by a pending order)", async () => {
   const b = await mkBatch({ pricePerKg: 120.5, deliveryCharge: 75, totalKg: 50, minOrderKg: 2 });
-  const r = await place(buyer, b.id, { quantityKg: 7.5 });
+  const r = await place(buyer, b.id, { quantityKg: 8 });
   assert.equal(r.status, 201);
   const o = r.body.data;
   assert.equal(o.status, "pending"); assert.equal(o.paymentState, "unpaid"); assert.equal(o.buyerId, buyer.id);
-  assert.equal(o.amount, money(7.5 * 120.5 + 75)); assert.equal(o.unitPrice, 120.5); assert.equal(o.deliveryCharge, 75);
+  assert.equal(o.amount, money(8 * 120.5 + 75)); assert.equal(o.unitPrice, 120.5); assert.equal(o.deliveryCharge, 75);
   assert.equal((await Batch.findById(b.id).lean())!.soldKg, 0, "pending/unpaid orders are not confirmed sales");
   assert.equal((await Payment.countDocuments({ orderId: o.id })), 0);
 });
 
 test("B39 invalid order quantity / input rejection", async () => {
   const b = await mkBatch({ totalKg: 20, minOrderKg: 5 });
-  for (const [over, why] of [[{ quantityKg: 4 }, "below minimum"], [{ quantityKg: 21 }, "above available"], [{ quantityKg: 0 }, "zero"], [{ quantityKg: -3 }, "negative"], [{ quantityKg: "10" }, "string"], [{ quantityKg: 5.123 }, "3 decimals"], [{ quantityKg: null }, "null"], [{ quantityKg: 1e9 }, "huge"], [{ deliveryDistrict: "Mars" }, "district"], [{ contactPhone: "123" }, "phone"], [{ deliveryAddress: "x" }, "short address"], [{ batchId: "nope" }, "bad batch id"]] as const) {
+  for (const [over, why] of [[{ quantityKg: 4 }, "below minimum"], [{ quantityKg: 21 }, "above available"], [{ quantityKg: 0 }, "zero"], [{ quantityKg: -3 }, "negative"], [{ quantityKg: "10" }, "string"], [{ quantityKg: 5.123 }, "3 decimals"], [{ quantityKg: 5.5 }, "fractional kilograms"], [{ quantityKg: 0.5 }, "fraction below one"], [{ quantityKg: null }, "null"], [{ quantityKg: 1e9 }, "huge"], [{ deliveryDistrict: "Mars" }, "district"], [{ contactPhone: "123" }, "phone"], [{ deliveryAddress: "x" }, "short address"], [{ batchId: "nope" }, "bad batch id"]] as const) {
     const r = await place(buyer, over.batchId ? "nope" : b.id, over as Record<string, unknown>);
     assert.ok(r.status === 400 || r.status === 404, `${why}: ${r.status}`);
   }

@@ -24,8 +24,9 @@ export const phone = z.string().transform(clean).pipe(z.string().regex(/^(\+?88)
  */
 const mockImageHost = (v: string) => !!env.imgbb.baseOverride && /^http:\/\/127\.0\.0\.1:\d+\/[\w./-]+$/.test(v);
 export const imageRef = z.string().transform(clean).pipe(z.string().max(500).refine((v) => /^https:\/\/([a-z0-9-]+\.)*ibb\.co\/[\w./~%-]+$/i.test(v) || /^\/images\/[\w./-]+$/.test(v) || mockImageHost(v), "Image must be an uploaded image (ibb.co) or an /images path."));
+/** Whole kilograms only (orders and batch quantities): fractional kilograms are rejected. */
+export const wholeKg = z.number().finite().int("Quantity must be a whole number of kilograms.").positive().max(1_000_000);
 export const money = (min: number, max = 10_000_000) => z.number().finite().min(min).max(max);
-export const qty = z.number().finite().positive().max(1_000_000).refine((n) => Math.round(n * 100) / 100 === n, "At most 2 decimal places.");
 export const num = (s: z.ZodNumber) => z.preprocess((v) => (typeof v === "string" && v.trim() !== "" ? Number(v) : v), s);
 export const pageQuery = {
   page: num(z.number().int().min(1).max(100000)).default(1),
