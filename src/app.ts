@@ -1,7 +1,6 @@
 import cors from "cors";
 import express from "express";
 import helmet from "helmet";
-import { toNodeHandler } from "better-auth/node";
 import { getAuth } from "./auth/auth";
 import { env } from "./config/env";
 import { originGuard } from "./middleware/csrf";
@@ -10,6 +9,16 @@ import { errorHandler, notFound } from "./middleware/error";
 import { createLimiters } from "./middleware/rateLimit";
 import routes from "./routes";
 import { sendSuccess } from "./utils/response";
+
+let handlerPromise: Promise<(req: express.Request, res: express.Response) => unknown> | null = null;
+/** Lazily builds the Better Auth Node handler (ESM-only package, loaded via dynamic import). */
+function nodeHandler() {
+  handlerPromise ??= (async () => {
+    const [{ toNodeHandler }, auth] = await Promise.all([import("better-auth/node"), getAuth()]);
+    return toNodeHandler(auth) as (req: express.Request, res: express.Response) => unknown;
+  })().catch((e) => { handlerPromise = null; throw e; });
+  return handlerPromise;
+}
 
 export function createApp(limits: { windowMs: number; authMax: number; apiMax: number; writeMax: number } = env.rateLimit) {
   const app = express();
@@ -36,7 +45,7 @@ export function createApp(limits: { windowMs: number; authMax: number; apiMax: n
 
   // Better Auth owns /api/auth/*. It must be mounted BEFORE express.json() (it reads the raw body itself).
   app.all("/api/auth/*splat", limiters.auth, originGuard, withDatabase, (req, res, next) => {
-    getAuth().then((auth) => toNodeHandler(auth)(req, res), next);
+    nodeHandler().then((h) => h(req, res), next);
   });
 
   app.use(express.json({ limit: "100kb" }));

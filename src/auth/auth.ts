@@ -1,7 +1,4 @@
-import { betterAuth } from "better-auth";
-import { APIError, createAuthMiddleware } from "better-auth/api";
-import { mongodbAdapter } from "better-auth/adapters/mongodb";
-import { bearer, jwt } from "better-auth/plugins";
+// better-auth is ESM-only. Vercel's CommonJS runtime refuses require() of ESM, so it is loaded with dynamic import().
 import { connectDatabase } from "../config/database";
 import { env } from "../config/env";
 import { DISTRICTS } from "../constants";
@@ -12,9 +9,12 @@ const PASSWORD_RULES = [
   [/[a-z]/, "Password must contain a lowercase letter."],
 ] as const;
 
-type AuthInstance = ReturnType<typeof build>;
+type AuthInstance = Awaited<ReturnType<typeof build>>;
 
-function build(db: import("mongodb").Db) {
+async function build(db: import("mongodb").Db) {
+  const [{ betterAuth }, { APIError, createAuthMiddleware }, { mongodbAdapter }, { bearer, jwt }] = await Promise.all([
+    import("better-auth"), import("better-auth/api"), import("better-auth/adapters/mongodb"), import("better-auth/plugins"),
+  ]);
   return betterAuth({
     appName: "KrishiHaat",
     baseURL: env.authUrl,

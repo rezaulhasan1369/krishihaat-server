@@ -1,5 +1,4 @@
 import type { NextFunction, Request, RequestHandler, Response } from "express";
-import { fromNodeHeaders } from "better-auth/node";
 import { getAuth } from "../auth/auth";
 import type { Role } from "../constants";
 import { User, type UserDoc } from "../models";
@@ -11,6 +10,15 @@ declare module "express-serve-static-core" {
   interface Request { user?: AuthUser }
 }
 
+/** Express headers -> Fetch Headers (own implementation: better-auth/node is ESM-only). */
+function toHeaders(h: Request["headers"]): Headers {
+  const out = new Headers();
+  for (const [k, v] of Object.entries(h)) {
+    if (Array.isArray(v)) v.forEach((x) => out.append(k, x));
+    else if (typeof v === "string") out.set(k, v);
+  }
+  return out;
+}
 const wrap = (fn: (req: Request, res: Response, next: NextFunction) => Promise<void>): RequestHandler => (req, res, next) => { fn(req, res, next).catch(next); };
 const looksLikeJwt = (t: string) => /^eyJ[\w-]+\.[\w-]+\.[\w-]+$/.test(t);
 
@@ -23,7 +31,7 @@ async function resolveUserId(req: Request): Promise<string | null> {
     const sub = payload && typeof payload.sub === "string" ? payload.sub : null;
     return sub && isId(sub) ? sub : null;
   }
-  const session = await auth.api.getSession({ headers: fromNodeHeaders(req.headers) }).catch(() => null);
+  const session = await auth.api.getSession({ headers: toHeaders(req.headers) }).catch(() => null);
   return session?.user?.id ?? null;
 }
 
