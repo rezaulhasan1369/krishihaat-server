@@ -58,6 +58,13 @@ function html(res: http.ServerResponse, _t: string, action: string, f: Record<st
 http.createServer(async (req, res) => {
   const b = JSON.parse((await body(req)) || "{}") as { contents?: { parts: { text: string }[] }[] };
   const last = b.contents?.at(-1)?.parts[0]?.text ?? "";
+  if (last.includes("<operator_facts>")) {
+    // Description generator test double: echoes ONLY the supplied facts (never invents claims) and is labelled as a mock.
+    const fact = (k: string) => new RegExp("^" + k + ": (.*)" + String.fromCharCode(36), "m").exec(last)?.[1] ?? "";
+    const kw = fact("keywords");
+    const text = "[MOCK AI DRAFT] " + fact("crop") + " from " + fact("district") + ", with " + fact("harvest timing") + ". The operator describes the produce as: " + fact("quality details") + "." + (kw ? " Notes: " + kw + "." : "") + " Please review and edit before use.";
+    return json(res, { candidates: [{ content: { parts: [{ text }] }, finishReason: "STOP" }] });
+  }
   const titles = [...last.matchAll(/"title":"([^"]+)"/g)].map((m) => m[1]).slice(0, 2);
   json(res, { candidates: [{ content: { parts: [{ text: titles.length ? `MOCK AI: you may like ${titles.join(" and ")}. Please confirm price and availability on the batch page.` : "MOCK AI: I could not find a matching open harvest right now." }] }, finishReason: "STOP" }] });
 }).listen(5102, "127.0.0.1");
