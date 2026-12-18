@@ -89,6 +89,21 @@ export async function queryTransaction(transactionId: string): Promise<GatewayTx
   return { status: String(els[0].status ?? "") };
 }
 
+export interface GatewayRefundState { status: string; transactionId?: string; bankTranId?: string; refundedOn?: Date }
+/**
+ * Asks the gateway about a refund by its refund_ref_id (documented "Refund Query" call on merchantTransIDvalidationAPI).
+ * Read-only: this app never initiates a refund. Returns null when the gateway has no such reference.
+ */
+export async function queryRefund(refundRefId: string): Promise<GatewayRefundState | null> {
+  if (!/^[A-Za-z0-9_-]{4,80}$/.test(refundRefId)) throw new AppError("VALIDATION_ERROR", "Invalid refund reference.");
+  const c = creds();
+  const q = new URLSearchParams({ refund_ref_id: refundRefId, ...c, format: "json" });
+  const r = (await http(`${base()}/validator/api/merchantTransIDvalidationAPI.php?${q}`)) as Record<string, string>;
+  if (String(r.APIConnect ?? "").toUpperCase() !== "DONE" || !r.status) return null;
+  const on = r.refunded_on ? new Date(String(r.refunded_on).replace(" ", "T") + "+06:00") : undefined;
+  return { status: String(r.status).toLowerCase(), transactionId: r.tran_id, bankTranId: r.bank_tran_id, refundedOn: on && !Number.isNaN(+on) ? on : undefined };
+}
+
 /** Checks the optional IPN signature (verify_sign over verify_key fields + md5(store_passwd)). Defence in depth only; validation is authoritative. */
 export function ipnSignatureValid(body: Record<string, string>): boolean {
   const { verify_sign, verify_key } = body;

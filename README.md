@@ -1,75 +1,74 @@
 # KrishiHaat Server
 
-Express + TypeScript REST API for **KrishiHaat**, a Farm-to-Home Harvest Pre-Order Platform (Programming Hero Assignment 10).
+REST API for **KrishiHaat**, a Farm-to-Home Harvest Pre-Order Platform for Bangladesh (Programming Hero Assignment 10). Farmer groups ("operators") publish harvest batches; buyers pre-order and pay through the **SSLCommerz Sandbox**; admins verify operators and reconcile payments.
 
-**Checkpoint A10-CP-03 - core backend.** Authentication (Better Auth), the five business collections, REST API, server-side search/pagination, MongoDB aggregation, seed and tests. Payment initiation/IPN (SSLCommerz), Gemini and image upload come later.
+- **Live API:** https://krishihaat-a10-server.vercel.app (`GET /api/health`, `GET /api/health/db`)
+- **Live site (frontend):** https://krishihaat-a10.vercel.app
+- **Frontend repository:** krishihaat-client (same project, separate repo)
+
+> **Sandbox only.** Payments use the SSLCommerz *Sandbox* with test money. **Live payments are not supported** (`SSLCOMMERZ_IS_LIVE` must stay `false`). Money figures in the dashboards are sandbox test totals or seeded demo records, never real revenue.
 
 ## Stack
-Node.js, Express 5, TypeScript, Mongoose (MongoDB Atlas), deployed on Vercel (native Express detection).
+Node.js 24, Express 5, TypeScript, Mongoose 9 (MongoDB Atlas), Better Auth (email/password + Google OAuth, signed JWT bound to a live session), zod 4, deployed on Vercel.
 
-## Architecture
-```
-src/
-  app.ts          Express app, default export (Vercel entry point)
-  local.ts        Local-only listener (never used on Vercel)
-  config/         env.ts, database.ts (cached serverless connection)
-  middleware/     404 + centralized error handler
-  routes/         route registry + health routes
-  modules/        auth, user, crop, batch, order, payment, ai, analytics (placeholders)
-  types/ utils/
-```
-Each feature module will eventually own routes, controller, service, model and validation.
+## Features by role
+| Role | What the API supports |
+|---|---|
+| Visitor | Public batch search/filter/sort/pagination, batch details, crop list, AI harvest assistant (grounded on the live database), health endpoints |
+| Buyer (`user`) | Register/login, create idempotent pre-orders (server-side pricing), cancel own orders, start a sandbox payment, see own payment results and history |
+| Operator | Create/edit/cancel/delete own harvest batches (once verified), see orders for own batches, upload images (proxied to ImgBB), revenue and batch statistics |
+| Admin | Verify operators, manage users/roles/status, crop catalogue, all batches, all transactions, risk-held payments, refund reconciliation, MongoDB-aggregated analytics |
+
+Server-side only: ownership checks, role checks, price/stock calculation, payment verification. The client is never trusted for amounts, status or role.
+
+## Payments (SSLCommerz Sandbox)
+1. Buyer orders a batch (no stock is consumed by a pending order).
+2. `POST /api/payments/initiate` creates an `INITIATED` attempt and a gateway session.
+3. The gateway redirects the browser to `/api/payments/sslcommerz/{success,fail,cancel}` and calls the IPN. **Nothing in a redirect or IPN body is trusted**: the server re-validates with the gateway's Validation API and checks transaction id, amount and currency.
+4. Verified capture + atomic stock allocation inside a transaction. Duplicate captures, mismatches and late callbacks never corrupt a confirmed order.
+5. **Recoverable:** if the gateway cannot be reached the attempt stays `INITIATED` (never "failed"), the IPN answers `503` so the gateway retries, and `POST /api/admin/payments/reconcile-pending` (or the buyer opening the result page) re-checks it.
+6. **Risk-flagged** captures (`risk_level=1`) are recorded but **held**: no stock, no order change until an admin releases or refunds.
+7. **Refund integrity:** `pending` = refund required; `recorded` = an admin typed a reference (*not* gateway evidence); `refunded` = only after the gateway's own refund query confirms it. The app never initiates refunds or moves money.
 
 ## Local development
 ```
-npm install
-cp .env.example .env     # fill MONGODB_URI
-npm run dev              # http://localhost:5000
+npm ci
+cp .env.example .env            # fill the NAMES listed below; never commit .env
+npm run dev                     # http://localhost:5000
+SEED_CONFIRM=krishihaat_a10 npm run seed   # idempotent demo data (isDemo, synthetic payments)
 npm run typecheck && npm run lint && npm run build
+npm test                        # real-MongoDB suites; creates and removes tagged throw-away records
 ```
+`npm test` talks to the configured database and removes only its own tagged `@cp03-test.invalid` records. Run **one** test process at a time. A local mock gateway/AI/image host (`scripts/dev-mocks.ts`) exists for offline demos; mock results are always labelled "mock".
 
-## Environment variables
+Credential audit: `npx tsx scripts/credential-audit.ts history` and `... tree <dir>` (findings never print values).
+
+## Environment variables (names only)
 | Name | Purpose |
 |---|---|
-| NODE_ENV | development / production |
-| PORT | Local port (default 5000) |
-| MONGODB_URI | Atlas connection string (secret) |
-| MONGODB_DB_NAME | `krishihaat_a10` |
-| CLIENT_URL | Comma-separated allowed browser origins |
+| `NODE_ENV`, `PORT` | runtime mode / local port |
+| `MONGODB_URI`, `MONGODB_DB_NAME` | Atlas connection (secret) / database name (`krishihaat_a10`) |
+| `CLIENT_URL` | comma-separated allowed browser origins (no wildcard) |
+| `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL` | auth signing secret (secret) / the **frontend** origin (same-origin proxy) |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Google OAuth (optional; email/password works without) |
+| `API_PUBLIC_URL`, `PAYMENT_RETURN_URL` | public API base used for gateway callbacks / where the browser lands afterwards |
+| `SSLCOMMERZ_STORE_ID`, `SSLCOMMERZ_STORE_PASSWORD`, `SSLCOMMERZ_IS_LIVE=false` | SSLCommerz **sandbox** |
+| `GEMINI_API_KEY`, `GEMINI_MODEL` | Harvest Assistant (free tier) |
+| `IMGBB_API_KEY` | image uploads (server-side only) |
+| `RATE_LIMIT_*`, `SEED_*` | optional tuning |
 
-Reserved for later: BetterAuth, Google OAuth, JWT, SSLCommerz sandbox, Gemini, ImgBB (not required now).
+Values are never stored in the repository. `.env*` (except `.env.example`) is git-ignored.
 
-## Endpoints
-| Route | Result |
-|---|---|
-| GET / | API name and version |
-| GET /api/health | 200 when the API is up |
-| GET /api/health/db | 200 after a real MongoDB ping, otherwise 503 (no internals exposed) |
+## API overview
+Responses use `{ success, message, data? }`. See [docs/api.md](docs/api.md), [docs/database.md](docs/database.md), [docs/security.md](docs/security.md).
 
-All responses: `{ success, message, data? }`. Unknown routes return JSON 404.
+`/api/auth/*` (Better Auth) · `/api/users/me` · `/api/crops` · `/api/batches` · `/api/orders` · `/api/payments/*` · `/api/assistant/chat` · `/api/uploads` · `/api/dashboard/{user,operator,admin}` · `/api/admin/*` · `/api/health`, `/api/health/db`.
 
-## MongoDB connection strategy
-One cached Mongoose connection promise per runtime instance; reused across requests, cleared on failure so the next request retries; 5 s server-selection timeout; URI never logged. A database outage yields 503 on the DB health route only and does not crash the API. See [docs/database.md](docs/database.md) for the intended five-collection design.
+## Security summary
+Cookie sessions are CSRF-guarded by an Origin allow-list (an `Authorization` header cannot bypass it); explicit CORS allow-list; strict zod validation with unknown keys rejected; NoSQL-injection-safe queries; rate limiting; secrets only in environment variables.
 
-## CORS
-Explicit allow-list from `CLIENT_URL`; credentials enabled; no wildcard. Unapproved browser origins receive no CORS headers.
+## Evaluator access
+Demo accounts for each role are created by `npm run seed` into a git-ignored local file and are shared with evaluators through the **submission form**, never through this repository. Demo accounts are ordinary accounts; there is no authentication bypass. Email/password sign-in works without Google.
 
-## Deployment (Vercel)
-Vercel detects `src/app.ts` and its default-exported Express app; no `vercel.json` is needed. Set `MONGODB_URI`, `MONGODB_DB_NAME`, `CLIENT_URL`, `NODE_ENV=production` in the Vercel project, deploy from `main`.
-
-## URLs
-- Production API: https://krishihaat-a10-server.vercel.app
-
-
-
-## A10-CP-03 quick start
-```
-npm install
-cp .env.example .env            # fill MONGODB_URI, BETTER_AUTH_SECRET (>=32 chars), BETTER_AUTH_URL, CLIENT_URL
-npm run dev                     # http://localhost:5000
-SEED_CONFIRM=krishihaat_a10 npm run seed   # idempotent demo data (isDemo:true, synthetic payments)
-npm test                        # acceptance suites B01-B49 (real MongoDB; tagged throw-away records are cleaned up)
-npx tsc -p tsconfig.check.json && npm run lint && npm run build
-```
-Docs: [docs/api.md](docs/api.md), [docs/database.md](docs/database.md), [docs/security.md](docs/security.md).
-Payments: there is deliberately no public endpoint that can mark a payment as paid; CP-04 will call `applyGatewayResult` after verifying the SSLCommerz response.
+## Known limits
+Serverless in-memory rate limiter is per instance; no email verification/password reset; sandbox payments only; Gemini/ImgBB free-tier quotas apply.

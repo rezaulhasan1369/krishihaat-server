@@ -47,6 +47,6 @@ export function toPaymentDto(p: any, ctx: { buyerName?: string; operatorName?: s
     id: s(p._id), transactionId: p.transactionId, orderId: s(p.orderId), buyerName: ctx.buyerName ?? "", operatorName: ctx.operatorName ?? "",
     cropName: ctx.cropName ?? "", batchTitle: ctx.batchTitle ?? "", amount: p.amount, currency: p.currency, method: p.method,
     status: p.gatewayStatus, refundStatus: p.refundStatus, paidAt: iso(p.verifiedAt ?? p.createdAt), synthetic: p.source === "synthetic" || !!p.synthetic,
-    source: p.source ?? (p.synthetic ? "synthetic" : "sandbox"), allocation: p.allocation ?? "none", reason: p.failureReason ?? undefined, refundRef: p.refundRef ?? undefined,
+    source: p.source ?? (p.synthetic ? "synthetic" : "sandbox"), allocation: p.allocation ?? "none", reason: p.failureReason ?? undefined, refundRef: p.refundRef ?? undefined, refundEvidence: p.refundEvidence ?? "none", riskLevel: p.riskLevel ?? undefined,
   };
 }

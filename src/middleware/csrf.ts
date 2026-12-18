@@ -3,14 +3,23 @@ import { env } from "../config/env";
 import { forbidden } from "../utils/errors";
 
 /**
- * Cookie-authenticated browsers must send state-changing requests from an allow-listed origin.
- * (Production cookies are SameSite=None for the cross-site frontend, so this is the CSRF control.)
- * Requests authenticated by Authorization header, and non-browser clients without an Origin, are unaffected.
+ * CSRF control for the cookie session (production cookies may be SameSite=None, so SameSite alone is not relied on).
+ *
+ * A state-changing request that carries the session COOKIE must come from an allow-listed origin. Supplying an Authorization header
+ * does NOT exempt it: that header is unverified at this point, so an attacker-controlled page could add a junk one. The only requests
+ * waived are those with no cookie at all (pure bearer-token API clients and server-to-server callers), because without ambient
+ * credentials there is nothing for a forged cross-site request to ride on.
+ *
+ * Browsers always send Origin on cross-site POST/PATCH/DELETE. If Origin is missing but the browser declares Sec-Fetch-Site: cross-site
+ * (or an Origin of "null"), the request is refused as well.
  */
 export const originGuard: RequestHandler = (req, _res, next) => {
   if (["GET", "HEAD", "OPTIONS"].includes(req.method)) return next();
+  if (!req.headers.cookie) return next();
   const origin = req.headers.origin;
-  if (origin && req.headers.cookie && !req.headers.authorization && !env.clientOrigins.includes(origin)) {
+  if (origin !== undefined) {
+    if (!env.clientOrigins.includes(origin)) return next(forbidden("Cross-origin request blocked."));
+  } else if (req.headers["sec-fetch-site"] === "cross-site") {
     return next(forbidden("Cross-origin request blocked."));
   }
   next();

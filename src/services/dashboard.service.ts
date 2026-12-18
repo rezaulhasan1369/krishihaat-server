@@ -63,7 +63,7 @@ export async function adminDashboard() {
     Order.countDocuments({}),
     sum(Payment, REVENUE, "amount"),
     sum(Payment, DEMO_REVENUE, "amount"),
-    Payment.countDocuments({ refundStatus: "pending", source: { $ne: "synthetic" } }),
+    Payment.countDocuments({ refundStatus: { $in: ["pending", "recorded"] }, source: { $ne: "synthetic" } }),
   ]);
   const recent = await listAdminBatches({ page: 1, perPage: 5 });
   return { stats: { totalUsers, totalBuyers, totalOperators, pendingVerification, totalBatches, totalOrders, validRevenue, demoRevenue, needsReconciliation }, recentBatches: recent.items };

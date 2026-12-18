@@ -86,7 +86,8 @@ export const paymentListQuery = z.object({
 
 export const analyticsQuery = z.object({ months: num(z.number().int().min(1).max(24)).default(6) }).strict();
 
-export const refundReconcile = z.object({ refundRef: z.string().trim().regex(/^[A-Za-z0-9._-]{6,80}$/), note: z.string().trim().max(300).optional() }).strict();
+export const refundReconcile = z.object({ mode: z.enum(["record", "verify"]), refundRef: z.string().trim().regex(/^[A-Za-z0-9._-]{4,80}$/, "Enter the gateway refund reference (4-80 letters, digits, . _ -).").optional(), note: z.string().trim().max(300).optional() }).strict();
+export const riskDecision = z.object({ decision: z.enum(["release", "refund"]) }).strict();
 export const paymentInitiate = z.object({ orderId: z.string().regex(/^[a-f0-9]{24}$/i, "Invalid order id.") }).strict();
 export const assistantChat = z.object({
   message: z.string().trim().min(1, "Please type a question.").max(500),

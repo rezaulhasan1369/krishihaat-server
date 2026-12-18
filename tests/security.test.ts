@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import { after, before, test } from "node:test";
 import mongoose from "mongoose";
 import request from "supertest";
+import { format, scanHistory, scanText, scanTree } from "../scripts/credential-audit";
 import { ORIGIN, PASSWORD, TEST_DOMAIN, app, boot, cleanup, makeAdmin, mkApp, register, rnd } from "./helpers";
 
 before(boot);
@@ -31,6 +33,21 @@ test("B49b CSRF: cookie-authenticated state change from a foreign origin is bloc
   assert.equal(ok.status, 200);
   const sign = await request(app).post("/api/auth/sign-in/email").set("Origin", "https://evil.example").send({ email: a.email, password: PASSWORD });
   assert.ok(sign.status >= 400, "Better Auth must reject untrusted origins");
+});
+
+test("B49b2 CSRF: an Authorization header cannot be used to skip the origin check for a cookie session", async () => {
+  const a = await register("user", "csrf2");
+  for (const auth of ["Bearer junk", "Bearer eyJhbGciOi.eyJzdWIiOiJ4In0.sig", "Basic Zm9vOmJhcg=="]) {
+    const r = await a.agent.patch("/api/users/me").set("Origin", "https://evil.example").set("Authorization", auth).send({ name: "Hacked Name" });
+    assert.equal(r.status, 403, `foreign origin + cookie + ${auth.split(" ")[0]} must be blocked`);
+  }
+  assert.equal((await a.agent.patch("/api/users/me").set("Origin", "null").send({ name: "Hacked Name" })).status, 403, "Origin: null is not allow-listed");
+  assert.equal((await a.agent.patch("/api/users/me").set("Sec-Fetch-Site", "cross-site").send({ name: "Hacked Name" })).status, 403, "cross-site fetch metadata without Origin");
+  assert.equal((await a.agent.get("/api/users/me")).body.data.name, "ZZ Test csrf2", "nothing was changed");
+  // legitimate callers are unaffected: allow-listed origin, same-site fetch metadata, and bearer-only clients (no cookie) from anywhere
+  assert.equal((await a.agent.patch("/api/users/me").set("Origin", ORIGIN).set("Sec-Fetch-Site", "same-origin").send({ name: "ZZ Ok2" })).status, 200);
+  const tok = (await a.agent.get("/api/auth/token").set("Origin", ORIGIN)).body?.token as string | undefined;
+  if (tok) assert.equal((await request(app).patch("/api/users/me").set("Origin", "https://evil.example").set("Authorization", `Bearer ${tok}`).send({ name: "ZZ Bearer" })).status, 200, "cookie-less bearer client is not a CSRF vector");
 });
 
 test("B49c rate limiting returns 429 in the standard envelope", async () => {
@@ -86,20 +103,34 @@ test("B49f security headers and hardening", async () => {
   assert.ok(r.headers["strict-transport-security"]);
 });
 
-test("B49g credential audit of tracked files, .env.example and git history of this branch", () => {
+test("B49g credential audit of tracked files, .env.example and every line ever added in git history (line-level exceptions only)", () => {
   const root = process.cwd();
   const tracked = execFileSync("git", ["ls-files"], { cwd: root, encoding: "utf8" }).split("\n").filter(Boolean);
   assert.ok(!tracked.some((f) => /(^|\/)\.env($|\.local)|\.seed-credentials|\.vercel\//.test(f)), "secret-bearing files must not be tracked");
-  const patterns = [/mongodb(\+srv)?:\/\/[^\s"'<>]*:[^\s"'<>@]+@/i, /eyJhbGciOi[\w-]{20,}\.[\w-]{20,}/, /BEGIN (RSA |EC )?PRIVATE KEY/, /GOCSPX-[\w-]{10,}/, /AIza[0-9A-Za-z_-]{30,}/, /sk_(live|test)_[0-9A-Za-z]{10,}/];
   const hits: string[] = [];
   for (const f of tracked) {
-    if (/package-lock\.json$/.test(f)) continue;
-    const t = fs.readFileSync(`${root}/${f}`, "utf8");
-    for (const p of patterns) if (p.test(t)) hits.push(`${f}: ${p}`);
+    if (/package-lock\.json$/.test(f) || /\.(png|jpe?g|webp|ico)$/i.test(f)) continue;
+    for (const x of scanText(f, fs.readFileSync(`${root}/${f}`, "utf8"))) hits.push(format(x));
   }
-  assert.deepEqual(hits, []);
+  assert.deepEqual(hits, [], "no credential-like content in tracked files");
   const ex = fs.readFileSync(`${root}/.env.example`, "utf8");
   for (const line of ex.split("\n")) { const m = /^([A-Z_]+)=(.*)$/.exec(line); if (m && /SECRET|URI|PASSWORD|KEY/.test(m[1])) assert.equal(m[2], "", `${m[1]} must be a placeholder`); }
-  const hist = execFileSync("git", ["log", "-p", "--all", "-G", "mongodb[+]srv://[^ ]+:[^ ]+@|eyJhbGciOi", "--format=%h", "--", ".", ":(exclude)tests/security.test.ts", ":(exclude)tests/payment-integrity.test.ts"], { cwd: root, encoding: "utf8", maxBuffer: 50 * 1024 * 1024 });
-  assert.equal(hist.trim(), "", "no credential-like strings anywhere in git history");
+  assert.deepEqual(scanHistory(root).map(format), [], "no credential-like strings anywhere in git history, apart from the documented line-level exceptions");
+});
+
+test("B49g2 credential audit exceptions are line-level: a real-looking secret in an excepted file is still caught", () => {
+  const dir = fs.mkdtempSync(`${os.tmpdir()}/cred-audit-`);
+  try {
+    fs.mkdirSync(`${dir}/tests`);
+    // the excepted line alone passes; the same file with an extra credential-looking line does not
+    const fakeUri = ["mongodb+srv:", "//user:", "pw12345@cluster.example.net/db"].join("");
+    fs.writeFileSync(`${dir}/tests/payment-integrity.test.ts`, `const note = "${fakeUri}";\n`);
+    const found = scanTree(`${dir}/tests`);
+    assert.deepEqual(found.map((f) => f.rule), ["mongodb-uri-with-credentials"]);
+    assert.ok(!format(found[0]).includes("pw12345"), "findings never echo the matched value");
+    fs.writeFileSync(`${dir}/.env`, "X=1\n");
+    assert.ok(scanTree(dir).some((f) => f.rule === "secret-bearing-file"), "a stray .env is itself a finding");
+    fs.writeFileSync(`${dir}/notes.md`, [["GEMINI_API_KEY", "=", "abcdefghijklmnop"].join(""), ["IMGBB_API_KEY", "="].join(""), ["BETTER_AUTH_SECRET", "=<generate-me>"].join(""), ""].join("\n"));
+    assert.deepEqual(scanTree(`${dir}/notes.md`).map((f) => f.rule), ["secret-assignment"], "placeholders pass, a real-looking value does not");
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

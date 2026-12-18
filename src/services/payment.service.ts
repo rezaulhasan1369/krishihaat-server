@@ -6,6 +6,7 @@ import { Batch, Order, Payment, User, type PaymentDoc } from "../models";
 import type { AuthUser } from "../middleware/auth";
 import { AppError, conflict, invalidState, notFound } from "../utils/errors";
 import { dhakaDayKey, escapeRegex, oid, pageOf, round2 } from "../utils/helpers";
+import { queryRefund } from "../payments/sslcommerz";
 import { toPaymentDto } from "./dto";
 
 /* ------------------------------------------------------------------------------------------------
@@ -17,7 +18,6 @@ import { toPaymentDto } from "./dto";
 const newTransactionId = () => `KH-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}-${crypto.randomBytes(5).toString("hex").toUpperCase()}`;
 
 const MAX_OPEN_ATTEMPTS = 5;
-const PAYABLE = { status: { $in: ["pending", "failed"] }, paymentState: "unpaid" } as const;
 
 /**
  * Creates a payment ATTEMPT (INITIATED) for a buyer's own unpaid order. The amount is copied from the order, never from the caller.
@@ -45,8 +45,12 @@ export interface GatewayResult {
   gatewayRef?: string;
   method?: string;
   verifiedAt?: Date;
+  /** Gateway risk indicator from the validation API ("0" safe, "1" risky). A risky capture is recorded but HELD for manual review. */
+  riskLevel?: string;
+  /** Internal: an administrator released a held capture; re-run allocation for it. */
+  releaseHeld?: boolean;
 }
-export type ApplyOutcome = "confirmed" | "refund_pending" | "duplicate_capture" | "failed" | "cancelled" | "amount_mismatch" | "duplicate";
+export type ApplyOutcome = "confirmed" | "refund_pending" | "duplicate_capture" | "held" | "failed" | "cancelled" | "amount_mismatch" | "duplicate";
 
 /**
  * Idempotent, concurrency-safe application of an ALREADY VERIFIED gateway result (the caller has validated it with the gateway).
@@ -66,11 +70,11 @@ export async function applyGatewayResult(r: GatewayResult): Promise<{ outcome: A
     await session.withTransaction(async () => {
       const pay = await Payment.findOne({ transactionId: r.transactionId }, null, { session }).lean<PaymentDoc>();
       if (!pay) throw notFound("Transaction");
-      if (pay.gatewayStatus === "VALID") { result = { outcome: "duplicate", payment: pay }; return; }
+      if (pay.gatewayStatus === "VALID" && !(r.releaseHeld && pay.allocation === "held")) { result = { outcome: "duplicate", payment: pay }; return; }
       const verifiedAt = r.verifiedAt ?? new Date();
-      const from: GatewayStatus[] = r.status === "VALID" ? ["INITIATED", "FAILED", "CANCELLED"] : ["INITIATED"];
+      const from: GatewayStatus[] = r.releaseHeld ? ["VALID"] : r.status === "VALID" ? ["INITIATED", "FAILED", "CANCELLED"] : ["INITIATED"];
       const claim = (set: Record<string, unknown>) =>
-        Payment.findOneAndUpdate({ _id: pay._id, gatewayStatus: { $in: from } }, { $set: { method: r.method ?? pay.method, gatewayRef: r.gatewayRef ?? pay.gatewayRef, verifiedAt, ...set } }, { returnDocument: "after", session }).lean<PaymentDoc>();
+        Payment.findOneAndUpdate({ _id: pay._id, gatewayStatus: { $in: from }, ...(r.releaseHeld ? { allocation: "held" } : {}) }, { $set: { method: r.method ?? pay.method, gatewayRef: r.gatewayRef ?? pay.gatewayRef, verifiedAt: r.releaseHeld ? pay.verifiedAt ?? verifiedAt : verifiedAt, ...(r.riskLevel !== undefined ? { riskLevel: r.riskLevel } : {}), ...set } }, { returnDocument: "after", session }).lean<PaymentDoc>();
       const dup = () => { result = { outcome: "duplicate", payment: pay }; };
 
       if (r.status === "CANCELLED" || r.status === "FAILED") {
@@ -104,6 +108,13 @@ export async function applyGatewayResult(r: GatewayResult): Promise<{ outcome: A
         result = { outcome: "duplicate_capture", payment: p };
         return;
       }
+      // Gateway-flagged risky capture: the money is recorded, but neither stock nor the order is touched until an administrator decides.
+      if (r.riskLevel === "1" && !r.releaseHeld) {
+        const p = await claim({ ...captured, allocation: "held", failureReason: "RISK_REVIEW" });
+        if (!p) return dup();
+        result = { outcome: "held", payment: p };
+        return;
+      }
       // Eligibility is re-checked now, not at order time.
       const batch = await Batch.findById(order.batchId, null, { session }).lean();
       const operator = batch ? await User.findById(batch.operatorId, { status: 1, verified: 1 }, { session }).lean() : null;
@@ -134,19 +145,68 @@ export async function applyGatewayResult(r: GatewayResult): Promise<{ outcome: A
   }
 }
 
+/** Administrator decision for a capture the gateway flagged as risky (held for review). Nothing here moves money. */
+export async function decideHeldPayment(adminId: string, id: string, decision: "release" | "refund") {
+  const p = await Payment.findById(oid(id, "Payment")).lean<PaymentDoc>();
+  if (!p) throw notFound("Payment");
+  if (p.source === "synthetic" || p.gatewayStatus !== "VALID" || p.allocation !== "held") throw invalidState("Only captures held for risk review can be decided.");
+  if (decision === "release") {
+    const r = await applyGatewayResult({ transactionId: p.transactionId, status: "VALID", amount: p.capturedAmount ?? undefined, currency: p.capturedCurrency ?? undefined, releaseHeld: true });
+    return { outcome: r.outcome, payment: (await ctxFor([r.payment]))(r.payment) };
+  }
+  const session = await mongoose.startSession();
+  try {
+    let out!: PaymentDoc;
+    await session.withTransaction(async () => {
+      const upd = await Payment.findOneAndUpdate({ _id: p._id, allocation: "held" }, { $set: { allocation: "unallocated", refundStatus: "pending", failureReason: "RISK_REFUND", reconciledBy: oid(adminId), reconcileNote: "Risk review: refund required" } }, { returnDocument: "after", session }).lean<PaymentDoc>();
+      if (!upd) throw conflict("The payment state changed. Please reload.");
+      await Order.updateOne({ _id: upd.orderId, paymentState: "unpaid", status: { $in: ["pending", "failed"] } }, { $set: { status: "cancelled", paymentState: "refund_pending" } }, { session });
+      out = upd;
+    });
+    return { outcome: "refund_required" as const, payment: (await ctxFor([out]))(out) };
+  } finally { await session.endSession(); }
+}
+
 /**
- * Authorised reconciliation: an administrator records that a refund for a non-synthetic payment was actually completed with the gateway.
- * Requires a reference, never runs automatically and never touches synthetic records. Only this path may set refundStatus = refunded.
+ * Refund reconciliation. This system never moves money. Two distinct, honestly labelled outcomes:
+ *  mode "record": an administrator typed a refund reference -> refundStatus "recorded", refundEvidence "manual". NOT gateway evidence.
+ *  mode "verify": the gateway is asked about the refund reference; ONLY a gateway answer of "refunded" for THIS transaction
+ *                 sets refundStatus "refunded" (refundEvidence "gateway") and settles the order.
+ * Synthetic demonstration records have no gateway refund and are rejected.
  */
-export async function markRefundReconciled(adminId: string, id: string, refundRef: string, note = "") {
+export async function reconcileRefund(adminId: string, id: string, input: { mode: "record" | "verify"; refundRef?: string; note?: string }) {
   const p = await Payment.findById(oid(id, "Payment")).lean<PaymentDoc>();
   if (!p) throw notFound("Payment");
   if (p.source === "synthetic") throw invalidState("Synthetic demonstration payments have no gateway refund.");
-  if (p.refundStatus !== "pending") throw invalidState("Only payments with a pending refund can be reconciled.");
-  const upd = await Payment.findOneAndUpdate({ _id: p._id, refundStatus: "pending" }, { $set: { refundStatus: "refunded", refundRef, refundedAt: new Date(), reconciledBy: oid(adminId), reconcileNote: note } }, { returnDocument: "after" }).lean<PaymentDoc>();
-  if (!upd) throw conflict("The refund state changed. Please reload.");
-  if (upd.allocation !== "allocated") await Order.updateOne({ _id: upd.orderId, paymentState: "refund_pending" }, { $set: { paymentState: "refunded" } }).catch(() => undefined);
-  return (await ctxFor([upd]))(upd);
+  if (p.gatewayStatus !== "VALID" || !["pending", "recorded"].includes(p.refundStatus)) throw invalidState("Only captured payments with a refund required or manually recorded can be reconciled.");
+  const ref = (input.refundRef ?? p.refundRef ?? "").trim();
+  if (!ref) throw new AppError("VALIDATION_ERROR", "A gateway refund reference is required.");
+
+  if (input.mode === "record") {
+    if (p.refundStatus !== "pending") throw invalidState("A refund reference has already been recorded for this payment.");
+    const upd = await Payment.findOneAndUpdate({ _id: p._id, refundStatus: "pending" }, { $set: { refundStatus: "recorded", refundEvidence: "manual", refundRef: ref, reconciledBy: oid(adminId), reconcileNote: input.note ?? "" } }, { returnDocument: "after" }).lean<PaymentDoc>();
+    if (!upd) throw conflict("The refund state changed. Please reload.");
+    return (await ctxFor([upd]))(upd);
+  }
+
+  const g = await queryRefund(ref); // throws PAYMENT_GATEWAY_UNAVAILABLE / PAYMENT_GATEWAY_ERROR when the gateway cannot be asked
+  if (!g) throw invalidState("The gateway does not know this refund reference.");
+  const sameTxn = (g.transactionId && g.transactionId === p.transactionId) || (g.bankTranId && p.gatewayRef && g.bankTranId === p.gatewayRef);
+  if (!sameTxn) throw invalidState("The gateway reports this refund reference belongs to a different transaction.");
+  if (g.status !== "refunded") throw invalidState(`The gateway reports this refund as "${g.status || "unknown"}", not completed.`);
+  const session = await mongoose.startSession();
+  try {
+    let out!: PaymentDoc;
+    await session.withTransaction(async () => {
+      const upd = await Payment.findOneAndUpdate({ _id: p._id, refundStatus: { $in: ["pending", "recorded"] } }, { $set: { refundStatus: "refunded", refundEvidence: "gateway", refundRef: ref, refundedAt: g.refundedOn ?? new Date(), reconciledBy: oid(adminId), reconcileNote: input.note ?? p.reconcileNote ?? "" } }, { returnDocument: "after", session }).lean<PaymentDoc>();
+      if (!upd) throw conflict("The refund state changed. Please reload.");
+      // The order is only "refunded" when nothing else for it still needs a refund.
+      const open = await Payment.exists({ orderId: upd.orderId, _id: { $ne: upd._id }, refundStatus: { $in: ["pending", "recorded"] } }).session(session);
+      if (!open) await Order.updateOne({ _id: upd.orderId, paymentState: "refund_pending" }, { $set: { paymentState: "refunded" } }, { session });
+      out = upd;
+    });
+    return (await ctxFor([out]))(out);
+  } finally { await session.endSession(); }
 }
 
 /* ------------------------------ read APIs (all access-controlled) ------------------------------ */
@@ -182,8 +242,8 @@ export async function listAllPayments(f: { status?: string; q?: string; page: nu
   const rows = await Payment.find(filter).sort({ createdAt: -1, _id: 1 }).skip((meta.page - 1) * perPage).limit(perPage).lean<PaymentDoc[]>();
   const map = await ctxFor(rows);
   const tot = async (m: Record<string, unknown>) => round2((await Payment.aggregate([{ $match: m }, { $group: { _id: null, t: { $sum: "$amount" } } }]))[0]?.t ?? 0);
-  const [verifiedRevenue, demoRevenue, needsReconciliation] = await Promise.all([tot(VERIFIED_REVENUE), tot(DEMO_REVENUE), Payment.countDocuments({ refundStatus: "pending", source: { $ne: "synthetic" } })]);
-  return { items: rows.map(map), ...meta, validRevenue: verifiedRevenue, verifiedRevenue, demoRevenue, needsReconciliation };
+  const [verifiedRevenue, demoRevenue, needsReconciliation, heldForReview] = await Promise.all([tot(VERIFIED_REVENUE), tot(DEMO_REVENUE), Payment.countDocuments({ refundStatus: { $in: ["pending", "recorded"] }, source: { $ne: "synthetic" } }), Payment.countDocuments({ allocation: "held", source: { $ne: "synthetic" } })]);
+  return { items: rows.map(map), ...meta, validRevenue: verifiedRevenue, verifiedRevenue, demoRevenue, needsReconciliation, heldForReview };
 }
 
 export async function getPayment(actor: AuthUser, id: string) {

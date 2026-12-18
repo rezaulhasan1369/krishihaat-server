@@ -23,6 +23,7 @@ HARD RULES:
 - General knowledge (seasons, storage, varieties) must be phrased as general information, not as a guarantee about a listed batch.`;
 
 export interface ChatTurn { role: "user" | "assistant"; text: string }
+// eslint-disable-next-line no-control-regex -- intentionally strips control characters from untrusted input
 const clean = (s: string) => s.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, " ").replace(/<\/?(user_message|verified_marketplace_data)>/gi, " ").trim();
 
 const STOP = new Set(["the", "a", "an", "is", "are", "of", "in", "for", "to", "and", "or", "me", "my", "i", "do", "you", "have", "any", "what", "which", "can", "show", "find", "get", "buy", "want", "need", "with", "from", "on", "at", "how", "much", "does", "it", "please", "about", "available", "harvest", "harvests", "batch", "batches"]);

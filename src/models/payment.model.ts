@@ -1,5 +1,5 @@
 import { Schema, model, models, type InferSchemaType, type Model, type Types } from "mongoose";
-import { ALLOCATIONS, CURRENCY, GATEWAY_STATUSES, PAYMENT_SOURCES, REFUND_STATUSES } from "../constants";
+import { ALLOCATIONS, CURRENCY, GATEWAY_STATUSES, PAYMENT_SOURCES, REFUND_EVIDENCE, REFUND_STATUSES } from "../constants";
 
 const paymentSchema = new Schema(
   {
@@ -19,6 +19,14 @@ const paymentSchema = new Schema(
     failureReason: { type: String, maxlength: 200 },
     refundStatus: { type: String, enum: REFUND_STATUSES, default: "none", required: true },
     refundRef: { type: String, maxlength: 120 },
+    /** How the refund state was established: manual = admin typed a reference (NOT evidence); gateway = confirmed by the gateway API. */
+    refundEvidence: { type: String, enum: REFUND_EVIDENCE, default: "none", required: true },
+    /** Gateway risk indicator from the validation API ("0" safe, "1" risky). Risky captures are held for manual review. */
+    riskLevel: { type: String, maxlength: 8 },
+    /** Reconciliation bookkeeping so unfinished attempts can be retried safely later (never contains secrets). */
+    reconcileAttempts: { type: Number, default: 0 },
+    lastReconcileAt: { type: Date },
+    lastReconcileError: { type: String, maxlength: 120 },
     refundedAt: { type: Date },
     /** Amount/currency the gateway reports as captured (may differ from `amount`, the amount we expected). */
     capturedAmount: { type: Number, min: 0 },

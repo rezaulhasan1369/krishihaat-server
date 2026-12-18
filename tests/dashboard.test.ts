@@ -88,7 +88,7 @@ test("B48 admin aggregation and reconciliation (stats, revenue by category, orde
   const crops = new Map<string, string>((await Crop.find().lean()).map((c) => [String(c._id), String(c.category)]));
   const byCat = new Map<string, number>();
   const demoByCat = new Map<string, number>();
-  for (const p of [...valid, ...demo]) { const c = crops.get(batchCrop.get(String(p.batchId))!)!; const m = p.source === "synthetic" ? demoByCat : byCat; m.set(c, (m.get(c) ?? 0) + p.amount); byCat.has(c) || byCat.set(c, 0); }
+  for (const p of [...valid, ...demo]) { const c = crops.get(batchCrop.get(String(p.batchId))!)!; const m = p.source === "synthetic" ? demoByCat : byCat; m.set(c, (m.get(c) ?? 0) + p.amount); if (!byCat.has(c)) byCat.set(c, 0); }
   assert.deepEqual(Object.fromEntries(a.revenueByCategory.map((x: { category: string; revenue: number }) => [x.category, x.revenue])), Object.fromEntries([...byCat].map(([k, v]) => [k, money(v)])));
   assert.deepEqual(Object.fromEntries(a.revenueByCategory.map((x: { category: string; demoRevenue: number }) => [x.category, x.demoRevenue])), Object.fromEntries([...byCat.keys()].map((k) => [k, money(demoByCat.get(k) ?? 0)])));
   assert.equal(money(a.revenueByCategory.reduce((s: number, x: { revenue: number }) => s + x.revenue, 0)), d.validRevenue, "chart total == headline revenue");

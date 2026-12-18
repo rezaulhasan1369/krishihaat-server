@@ -3,7 +3,7 @@ import { after, before, test } from "node:test";
 import mongoose from "mongoose";
 import request from "supertest";
 import { Batch, Crop, Order, Payment, User } from "../src/models";
-import { applyGatewayResult, createPaymentRecord, markRefundReconciled } from "../src/services/payment.service";
+import { applyGatewayResult, createPaymentRecord, reconcileRefund } from "../src/services/payment.service";
 import { ORIGIN, app, batchBody, boot, cleanup, makeAdmin, makeVerifiedOperator, newCrop, orderBody, register, type Actor } from "./helpers";
 
 /** CP-04 Phase A regression tests (R01-R06). The gateway is the INTERNAL service contract driven with already-verified results. */
@@ -126,12 +126,12 @@ test("R03 synthetic, sandbox and live payments are separated; revenue excludes s
   const r2 = await valid(p2.transactionId, o.amount);
   await assert.rejects(createPaymentRecord(buyer.id, o.id), /unpaid orders/, "no new attempt once the order is paid");
   assert.equal(r2.payment.refundStatus, "pending");
-  assert.equal((await J(buyer.agent.post(`/api/admin/payments/${p2._id}/reconcile-refund`)).send({ refundRef: "X1234567" })).status, 403);
-  assert.equal((await J(admin.agent.post(`/api/admin/payments/${p2._id}/reconcile-refund`)).send({})).status, 400, "reference is mandatory");
-  const ok = await J(admin.agent.post(`/api/admin/payments/${p2._id}/reconcile-refund`)).send({ refundRef: "REF-0001-ABC", note: "gateway refund confirmed" });
-  assert.equal(ok.status, 200); assert.equal(ok.body.data.refundStatus, "refunded");
-  assert.equal((await J(admin.agent.post(`/api/admin/payments/${p2._id}/reconcile-refund`)).send({ refundRef: "REF-0001-ABC" })).status, 409, "cannot be reconciled twice");
-  await assert.rejects(markRefundReconciled(admin.id, String(demo[0]._id), "REF-DEMO-1"), /Synthetic/);
+  assert.equal((await J(buyer.agent.post(`/api/admin/payments/${p2._id}/reconcile-refund`)).send({ mode: "record", refundRef: "X1234567" })).status, 403);
+  assert.equal((await J(admin.agent.post(`/api/admin/payments/${p2._id}/reconcile-refund`)).send({ mode: "record" })).status, 400, "reference is mandatory");
+  const ok = await J(admin.agent.post(`/api/admin/payments/${p2._id}/reconcile-refund`)).send({ mode: "record", refundRef: "REF-0001-ABC", note: "typed by admin" });
+  assert.equal(ok.status, 200); assert.equal(ok.body.data.refundStatus, "recorded", "an admin-typed reference is NOT gateway evidence"); assert.equal(ok.body.data.refundEvidence, "manual");
+  assert.equal((await J(admin.agent.post(`/api/admin/payments/${p2._id}/reconcile-refund`)).send({ mode: "record", refundRef: "REF-0001-ABC" })).status, 409, "cannot be recorded twice");
+  await assert.rejects(reconcileRefund(admin.id, String(demo[0]._id), { mode: "record", refundRef: "REF-DEMO-1" }), /Synthetic/);
 });
 
 test("R04 logout and suspension revoke JWTs immediately; JWTs are bound to their session", async () => {

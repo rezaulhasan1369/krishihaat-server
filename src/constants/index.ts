@@ -23,7 +23,15 @@ export type PaymentState = (typeof PAYMENT_STATES)[number];
 /** INITIATED is internal (gateway session created, no result yet). The UI only knows VALID/FAILED/CANCELLED. */
 export const GATEWAY_STATUSES = ["INITIATED", "VALID", "FAILED", "CANCELLED"] as const;
 export type GatewayStatus = (typeof GATEWAY_STATUSES)[number];
-export const REFUND_STATUSES = ["none", "pending", "refunded"] as const;
+/**
+ * Refund lifecycle (never inferred, never automatic):
+ *  none     – no refund involved
+ *  pending  – refund REQUIRED: money was captured that is not owed (duplicate/unallocated/cancelled batch); nothing has been refunded yet
+ *  recorded – an administrator entered a refund reference MANUALLY. This is NOT gateway evidence.
+ *  refunded – the payment gateway itself confirmed the refund (verified server-to-server). The only state that may be shown as "refunded".
+ */
+export const REFUND_STATUSES = ["none", "pending", "recorded", "refunded"] as const;
+export const REFUND_EVIDENCE = ["none", "manual", "gateway"] as const;
 
 export const CURRENCY = "BDT";
 export const MAX_PER_PAGE = 50;
@@ -49,7 +57,7 @@ export type PaymentSource = (typeof PAYMENT_SOURCES)[number];
  *  unallocated - captured, but could not be applied (inventory/operator/order no longer eligible, amount mismatch) -> refund required
  *  none        - nothing captured (initiated / failed / cancelled)
  */
-export const ALLOCATIONS = ["none", "allocated", "duplicate", "unallocated"] as const;
+export const ALLOCATIONS = ["none", "allocated", "duplicate", "unallocated", "held"] as const;
 export type Allocation = (typeof ALLOCATIONS)[number];
 
 /** Revenue definitions. Verified = gateway-captured, allocated to an order, not refunded, not synthetic. Demo = the same for seeded rows. */

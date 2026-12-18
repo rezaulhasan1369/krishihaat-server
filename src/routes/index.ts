@@ -48,7 +48,9 @@ router.post("/payments/initiate", ...buyer, paymentCtl.initiate);
 router.get("/payments/verify/:transactionId", authenticate, paymentCtl.verify);
 router.get("/payments/me", ...buyer, paymentCtl.mine);
 router.get("/admin/payments", ...admin, paymentCtl.admin);
+router.post("/admin/payments/reconcile-pending", ...admin, paymentCtl.reconcilePending);
 router.post("/admin/payments/:id/reconcile-refund", ...admin, paymentCtl.reconcileRefund);
+router.post("/admin/payments/:id/risk-decision", ...admin, paymentCtl.decideHeld);
 router.get("/payments/:id", authenticate, paymentCtl.get);
 
 // Dashboards

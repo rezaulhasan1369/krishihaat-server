@@ -72,7 +72,9 @@ export const orderCtl = {
 export const paymentCtl = {
   mine: h(async (req) => ok(await payments.listMyPayments(me(req).id, parse(S.paymentListQuery, req.query)))),
   admin: h(async (req) => ok(await payments.listAllPayments(parse(S.paymentListQuery, req.query)))),
-  reconcileRefund: h(async (req) => { const b = parse(S.refundReconcile, req.body); return ok(await payments.markRefundReconciled(me(req).id, String(req.params.id), b.refundRef, b.note)); }),
+  reconcileRefund: h(async (req) => ok(await payments.reconcileRefund(me(req).id, String(req.params.id), parse(S.refundReconcile, req.body)))),
+  decideHeld: h(async (req) => ok(await payments.decideHeldPayment(me(req).id, String(req.params.id), parse(S.riskDecision, req.body).decision))),
+  reconcilePending: h(async () => ok(await gateway.reconcilePending())),
   get: h(async (req) => ok(await payments.getPayment(me(req), id(req)))),
   initiate: h(async (req) => created(await gateway.initiatePayment(me(req), parse(S.paymentInitiate, req.body).orderId))),
   verify: h(async (req) => ok(await gateway.verifiedResult(me(req), String(req.params.transactionId)))),
@@ -85,7 +87,7 @@ const callback = (kind: "success" | "fail" | "cancel"): RequestHandler => (req, 
   const tran = field(body.tran_id) || field(req.query.tran);
   const done = () => res.redirect(303, `${env.paymentReturnUrl}/payment/${kind}${gateway.TRAN_ID.test(tran) ? `?tran=${encodeURIComponent(tran)}` : ""}`);
   if (!gateway.TRAN_ID.test(tran)) return done();
-  gateway.reconcileTransaction(tran, kind === "success" ? field(body.val_id) || undefined : undefined).then(done, done);
+  gateway.reconcileTransaction(tran, kind === "success" ? field(body.val_id) || undefined : undefined).then(done, done); // the result page re-verifies; a failure here never blocks the redirect
 };
 export const gatewayCtl = {
   success: callback("success"),
@@ -95,7 +97,11 @@ export const gatewayCtl = {
     const body = (req.body ?? {}) as Record<string, unknown>;
     const tran = field(body.tran_id);
     if (!gateway.TRAN_ID.test(tran)) return void res.status(200).json({ received: true });
-    gateway.reconcileTransaction(tran, field(body.val_id) || undefined).then(() => res.status(200).json({ received: true }), () => res.status(500).json({ received: false }));
+    // Acknowledge (200) ONLY when our record was reconciled or the notification proves nothing. If the gateway/database was unreachable or the
+    // attempt is still pending, answer 503 so the gateway retries; the pending-reconciliation sweep is the second safety net.
+    gateway.reconcileTransaction(tran, field(body.val_id) || undefined).then(
+      (r) => (r.status === "unreachable" || r.status === "pending" ? res.status(503).json({ received: false, retry: true }) : res.status(200).json({ received: true })),
+      () => res.status(503).json({ received: false, retry: true }));
   }) as RequestHandler,
 };
 
