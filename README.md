@@ -88,10 +88,14 @@ EVALUATOR_CONFIRM=<db name> EVALUATOR_ADMIN_PASSWORD=... EVALUATOR_OPERATOR_PASS
 ```
 The script is idempotent and non-destructive (existing accounts are never changed), reads passwords from the environment and never prints them. Accounts are ordinary accounts: there is no authentication bypass, and email/password sign-in works without Google.
 
-> Evaluator credentials: provided in the submission form (Admin / Operator / Buyer email and password). They are intentionally not written here.
+> **Evaluator accounts (created on the live site):** `evaluator.admin@krishihaat.example` (Admin), `evaluator.operator@krishihaat.example` (verified Operator), `evaluator.buyer@krishihaat.example` (Buyer). Passwords: provided in the submission form; they are intentionally not written here.
 
 ## Known limits
 Serverless in-memory rate limiter is per instance; no email verification/password reset; sandbox payments only; Gemini/ImgBB free-tier quotas apply.
+
+**SSLCommerz sandbox reachability.** `sandbox.sslcommerz.com` only accepts connections from Bangladesh; from Vercel (any region) the connection times out, so the API answers `502 PAYMENT_GATEWAY_ERROR`, keeps the order saved and payable, and never marks anything paid. Ask SSLCommerz to allow the host's egress, or run the gateway calls from an allowed network. Local development (inside Bangladesh) and the automated gateway double are unaffected.
+
+**Signing keys.** JWT private keys are encrypted with `BETTER_AUTH_SECRET`; each environment uses its own key collection (`jwks_production`, `jwks_preview`, `jwks_local`; override `AUTH_JWKS_COLLECTION`) so environments with different secrets can share a database. Prefer a separate local database or replica set for `npm test`.
 
 ## Database field reconciliation (R1)
 `npx tsx scripts/migrate-r1.ts` (dry run) → `MIGRATE_CONFIRM=<db name> npx tsx scripts/migrate-r1.ts --apply`. It only adds missing assignment-named fields and snapshots to existing documents, never renames or deletes a legacy field, is safe to run repeatedly, and `--revert` removes only the fields it added. `scripts/db-integrity.ts` (read-only) checks the result (D21–D25). The seed script runs the same reconciliation. See `docs/api.md` → *Field reference*.
