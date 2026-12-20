@@ -15,7 +15,8 @@ import { forbidden } from "../utils/errors";
  */
 export const originGuard: RequestHandler = (req, _res, next) => {
   if (["GET", "HEAD", "OPTIONS"].includes(req.method)) return next();
-  if (!req.headers.cookie) return next();
+  // Login/sign-up create ambient credentials, so enforce their origin even before a session cookie exists.
+  if (!req.headers.cookie && !req.originalUrl.startsWith("/api/auth/")) return next();
   const origin = req.headers.origin;
   if (origin !== undefined) {
     if (!env.clientOrigins.includes(origin)) return next(forbidden("Cross-origin request blocked."));

@@ -3,12 +3,14 @@ import { after, before, test } from "node:test";
 import mongoose from "mongoose";
 import request from "supertest";
 import { Batch, Crop, Order } from "../src/models";
-import { seedId } from "../scripts/seed/run";
+import { runSeed, seedId } from "../scripts/seed/run";
 import { ORIGIN, app, batchBody, boot, cleanup, makeAdmin, makeVerifiedOperator, newCrop, orderBody, register, tomorrow, type Actor } from "./helpers";
 
 let admin: Actor, op: Actor, op2: Actor, unverified: Actor, buyer: Actor;
 before(async () => {
   await boot();
+  // These catalog assertions use the deterministic marketplace fixtures; do not rely on another test file running first.
+  await runSeed();
   admin = await register("user", "cadm"); await makeAdmin(admin);
   op = await register("operator", "cop"); await makeVerifiedOperator(admin, op);
   op2 = await register("operator", "cop2"); await makeVerifiedOperator(admin, op2);

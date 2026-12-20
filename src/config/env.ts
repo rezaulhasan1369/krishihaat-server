@@ -28,6 +28,21 @@ export const env = {
   isProduction: process.env.NODE_ENV === "production",
   port: int("PORT", 5000),
   dbName: (process.env.MONGODB_DB_NAME ?? "krishihaat_a10").trim(),
+  /**
+   * Collection holding this environment's JWT signing keys. The private key is encrypted with BETTER_AUTH_SECRET, so two environments
+   * with different secrets must never share a collection (a key written by one cannot be decrypted by the other).
+   * Defaults: Vercel production -> jwks_production, Vercel preview -> jwks_preview, anything else -> jwks_local.
+   */
+  get jwksCollection(): string {
+    const explicit = optional("AUTH_JWKS_COLLECTION");
+    if (explicit) {
+      if (!/^[A-Za-z][A-Za-z0-9_]{0,59}$/.test(explicit)) throw new Error("AUTH_JWKS_COLLECTION must be letters, digits and underscores");
+      return explicit;
+    }
+    // Local production builds still use local credentials, not the Vercel production secret.
+    const tag = process.env.VERCEL_ENV ?? "local";
+    return `jwks_${tag.replace(/[^A-Za-z0-9]/g, "_")}`;
+  },
   clientOrigins: list("CLIENT_URL"),
   get mongoUri(): string {
     return required("MONGODB_URI");

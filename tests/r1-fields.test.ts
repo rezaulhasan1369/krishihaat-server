@@ -32,7 +32,7 @@ const near = (a: number | undefined, b: number) => assert.ok(a !== undefined && 
 
 test("R1-01 five application collections only (Better Auth keeps its own four)", async () => {
   const names = (await mongoose.connection.db!.listCollections().toArray()).map((c) => c.name).filter((n) => !n.startsWith("system."));
-  const appCollections = names.filter((n) => !["account", "session", "jwks", "verification"].includes(n)).sort();
+  const appCollections = names.filter((n) => !["account", "session", "verification"].includes(n) && !/^jwks(_|$)/.test(n)).sort();
   assert.deepEqual(appCollections, ["batches", "crops", "orders", "payments", "users"]);
 });
 

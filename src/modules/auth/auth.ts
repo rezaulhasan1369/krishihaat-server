@@ -54,6 +54,7 @@ async function build(db: import("mongodb").Db) {
     plugins: [
       bearer(),
       jwt({
+        schema: { jwks: { modelName: env.jwksCollection } },
         jwt: {
           issuer: env.authUrl,
           audience: "krishihaat-api",

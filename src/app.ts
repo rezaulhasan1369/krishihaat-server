@@ -65,6 +65,7 @@ export function createApp(limits: { windowMs: number; authMax: number; apiMax: n
   app.use("/api/uploads", express.raw({ type: ["image/jpeg", "image/png", "image/webp"], limit: "2mb" }));
   app.use(express.json({ limit: "100kb" }));
   app.use("/api/ai", limiters.ai);
+  app.use("/api/assistant", limiters.assistant);
   app.use("/api", limiters.api, limiters.write, originGuard, (req, res, next) => (req.path.startsWith("/health") ? next() : withDatabase(req, res, next)), routes);
 
   app.use(notFound);

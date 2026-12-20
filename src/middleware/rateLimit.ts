@@ -18,6 +18,8 @@ const make = (max: number, windowMs: number, over?: Partial<Options>) =>
   });
 
 export const createLimiters = (o: { windowMs: number; authMax: number; apiMax: number; writeMax: number; aiMax?: number } = env.rateLimit) => ({
+  // Anonymous assistant requests spend model quota too. Do not trust caller-supplied cookies or bearer strings as quota identities.
+  assistant: make(o.aiMax ?? env.rateLimit.aiMax, o.windowMs),
   /** Keyed by the authenticated session cookie/token when present (falls back to the client address), so one operator cannot drain the AI quota. */
   ai: make(o.aiMax ?? env.rateLimit.aiMax, o.windowMs, { keyGenerator: (req) => `ai:${req.headers.authorization ?? req.headers.cookie ?? req.ip ?? "anon"}`.slice(0, 200), validate: { keyGeneratorIpFallback: false } }),
   auth: make(o.authMax, o.windowMs),

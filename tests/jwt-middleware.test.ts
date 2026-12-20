@@ -38,7 +38,7 @@ const PROTECTED: [method: "get" | "post" | "patch" | "delete", url: string, role
   ["get", "/api/admin/batches", "admin"], ["get", "/api/admin/users", "admin"], ["patch", `/api/admin/users/${ZERO}/verify`, "admin"], ["get", "/api/admin/payments", "admin"], ["post", "/api/admin/payments/reconcile-pending", "admin"],
   ["post", "/api/crops", "admin"], ["patch", `/api/crops/${ZERO}`, "admin"], ["delete", `/api/crops/${ZERO}`, "admin"],
   ["get", "/api/dashboard/user", "user"], ["get", "/api/dashboard/operator", "operator"], ["get", "/api/dashboard/admin", "admin"], ["get", "/api/dashboard/admin/analytics", "admin"],
-  ["post", "/api/assistant/chat", "user"], ["post", "/api/ai/batch-description", "operator"], ["post", "/api/uploads/image", "any"],
+  ["post", "/api/ai/batch-description", "operator"], ["post", "/api/uploads/image", "any"],
 ];
 const call = (method: string, url: string) => (request(app) as unknown as Record<string, (u: string) => request.Test>)[method](url).set("Origin", ORIGIN);
 const cookieOf = (a: Actor) => a.cookieAgent.jar.getCookies({ domain: "127.0.0.1", path: "/api/x", secure: false, script: false } as never).map((c) => c.toValueString()).join("; ");
@@ -66,7 +66,7 @@ test("C2-03 malformed / forged / foreign bearer values are rejected even when a 
     ["forged role claim", `Bearer ${h}.${forgedRole}.${s}`], ["session token (not a JWT)", `Bearer ${buyer.token}`], ["bearer plus junk", `Bearer ${buyer.jwt} extra`],
     ["JWT-shaped nonsense", "Bearer eyJhbGciOi.eyJzdWIiOiJ4In0.c2ln"],
   ];
-  for (const [label, header] of bad) for (const [m, u] of [["get", "/api/users/me"], ["get", "/api/orders/me"], ["post", "/api/orders"], ["post", "/api/assistant/chat"], ["get", "/api/dashboard/user"]] as const) {
+  for (const [label, header] of bad) for (const [m, u] of [["get", "/api/users/me"], ["get", "/api/orders/me"], ["post", "/api/orders"], ["post", "/api/ai/batch-description"], ["get", "/api/dashboard/user"]] as const) {
     unauth(await call(m, u).set("Cookie", cookie).set("Authorization", header).send({}), `${label}: ${m} ${u}`);
   }
   // control: the genuine JWT with the same cookie works
@@ -90,7 +90,7 @@ test("C2-04 wrong role -> 403 (and the right role passes authentication)", async
   // an administrator is not an operator (no impersonation), and a buyer is not an operator
   assert.equal((await admin.agent.post("/api/batches").set("Origin", ORIGIN).send(batchBody(cropId))).status, 403);
   // the right role gets past authentication (the request itself may then fail validation, but never 401/403)
-  for (const [who, m, u] of [[buyer, "post", "/api/orders"], [op, "post", "/api/batches"], [admin, "post", "/api/crops"], [buyer, "post", "/api/assistant/chat"]] as const) {
+  for (const [who, m, u] of [[buyer, "post", "/api/orders"], [op, "post", "/api/batches"], [admin, "post", "/api/crops"]] as const) {
     const r = await (who.agent as unknown as Record<string, (u: string) => request.Test>)[m](u).set("Origin", ORIGIN).send({});
     assert.notEqual(r.status, 401, `${m} ${u}`); assert.notEqual(r.status, 403, `${m} ${u}`);
   }
@@ -111,14 +111,15 @@ test("C2-05 operator verification is enforced (unverified operator: 403 OPERATOR
   assert.equal((await op2.agent.post("/api/ai/batch-description").set("Origin", ORIGIN).send({})).status, 403);
 });
 
-test("C2-06 buyer AI assistant needs buyer authentication; operator AI stays verified-operator-only", async () => {
+test("C2-06 the public Harvest Assistant needs no token (public data only); operator AI stays verified-operator-only", async () => {
   const msg = { message: "Do you have tomato harvests?" };
-  unauth(await call("post", "/api/assistant/chat").send(msg), "anonymous assistant");
-  unauth(await call("post", "/api/assistant/chat").set("Cookie", cookieOf(buyer)).send(msg), "cookie-only assistant");
-  assert.equal((await op.agent.post("/api/assistant/chat").set("Origin", ORIGIN).send(msg)).status, 403, "operator is not a buyer");
-  assert.equal((await admin.agent.post("/api/assistant/chat").set("Origin", ORIGIN).send(msg)).status, 403, "admin is not a buyer");
-  const ok = await buyer.agent.post("/api/assistant/chat").set("Origin", ORIGIN).send(msg);
-  assert.equal(ok.status, 200, JSON.stringify(ok.body).slice(0, 150));
+  // public: anonymous, cookie-only and any-role callers are all answered (it only ever sees public marketplace data)
+  for (const [label, r] of [["anonymous", await call("post", "/api/assistant/chat").send(msg)], ["cookie-only", await call("post", "/api/assistant/chat").set("Cookie", cookieOf(buyer)).send(msg)], ["buyer", await buyer.agent.post("/api/assistant/chat").set("Origin", ORIGIN).send(msg)], ["operator", await op.agent.post("/api/assistant/chat").set("Origin", ORIGIN).send(msg)]] as const) {
+    assert.equal(r.status, 200, `${label}: ${JSON.stringify(r.body).slice(0, 150)}`);
+  }
+  // the assistant stays bounded for anonymous callers too
+  assert.equal((await call("post", "/api/assistant/chat").send({ message: "x".repeat(501) })).status, 400);
+  assert.equal((await call("post", "/api/assistant/chat").send({})).status, 400);
   unauth(await call("post", "/api/ai/batch-description").send({ cropId }), "anonymous generator");
   assert.equal((await buyer.agent.post("/api/ai/batch-description").set("Origin", ORIGIN).send({ cropId })).status, 403, "buyer cannot use the operator generator");
   assert.equal((await admin.agent.post("/api/ai/batch-description").set("Origin", ORIGIN).send({ cropId })).status, 403, "admin cannot use the operator generator");
