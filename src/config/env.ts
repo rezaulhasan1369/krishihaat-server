@@ -31,7 +31,7 @@ export const env = {
   /**
    * Collection holding this environment's JWT signing keys. The private key is encrypted with BETTER_AUTH_SECRET, so two environments
    * with different secrets must never share a collection (a key written by one cannot be decrypted by the other).
-   * Defaults: Vercel production -> jwks_production, Vercel preview -> jwks_preview, anything else -> jwks_local.
+   * Defaults: VERCEL_ENV=production -> jwks_production, preview -> jwks_preview, anything outside Vercel -> jwks_local.
    */
   get jwksCollection(): string {
     const explicit = optional("AUTH_JWKS_COLLECTION");
