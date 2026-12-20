@@ -80,7 +80,7 @@ export const env = {
   },
   gemini: {
     get apiKey() { return optional("GEMINI_API_KEY"); },
-    get model() { return optional("GEMINI_MODEL") ?? "gemini-2.5-flash"; },
+    get model() { return optional("GEMINI_MODEL") ?? "gemini-3.5-flash-lite"; },
     get baseOverride() { return loopbackOverride("GEMINI_API_BASE"); },
   },
   imgbb: {

@@ -39,13 +39,19 @@ export async function generateText(o: GenerateOptions): Promise<string> {
       }),
     });
     if (r.status === 429) throw new AppError("AI_QUOTA", "The AI service has reached its free-tier limit for now. Please try again later.");
-    if (!r.ok) throw new AppError("AI_UNAVAILABLE", "The AI service is temporarily unavailable.");
+    if (!r.ok) {
+      // Operator diagnostics only (Vercel logs): provider status and its error text. Never the request, the key or user text.
+      const e = (await r.json().catch(() => null)) as { error?: { status?: string; message?: string } } | null;
+      console.error(`[gemini] HTTP ${r.status} ${e?.error?.status ?? ""} ${String(e?.error?.message ?? "").replace(/AIza[0-9A-Za-z_-]+/g, "[key]").slice(0, 200)}`);
+      throw new AppError("AI_UNAVAILABLE", "The AI service is temporarily unavailable.");
+    }
     const j = (await r.json()) as { candidates?: { content?: { parts?: { text?: string }[] } }[]; promptFeedback?: { blockReason?: string } };
     const text = j.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("").trim();
     if (!text) throw new AppError("AI_UNAVAILABLE", j.promptFeedback?.blockReason ? "The AI service declined that request." : "The AI service returned no text. Please try again.");
     return text.slice(0, o.maxChars);
   } catch (e) {
     if (e instanceof AppError) throw e;
+    console.error(`[gemini] ${(e as Error).name}: ${String((e as Error).message).slice(0, 120)}`);
     if ((e as Error).name === "AbortError") throw new AppError("AI_UNAVAILABLE", "The AI service took too long to answer. Please try again.");
     throw new AppError("AI_UNAVAILABLE", "The AI service is temporarily unavailable.");
   } finally { clearTimeout(t); }
