@@ -239,6 +239,19 @@ test("A02 assistant grounded + prompt-injection framing + no private data + key 
   for (const b of r.body.data.batches as { id: string }[]) assert.ok(await Batch.exists({ _id: b.id }), "every returned batch exists in the database");
 });
 
+test("A02b assistant grounding: plurals and categories match, unavailable crops return no cards, generic requests list open harvests", async () => {
+  setEnv("GEMINI_API_KEY", undefined); // database-only mode: the cards are exactly what the grounding step selected
+  const title = "ZZ-TEST Zanzibar Gourd Lot";
+  const made = await J(op.agent.post("/api/batches")).send(batchBody(cropId, { title })); assert.equal(made.status, 201);
+  const ask = async (message: string) => (await request(app).post("/api/assistant/chat").set("Origin", ORIGIN).send({ message })).body.data.batches as { id: string; title: string; displayStatus: string }[];
+  assert.ok((await ask("Do you have zanzibar gourds?")).some((b) => b.title === title), "plural form matches the singular title");
+  assert.ok((await ask("show me fruits")).some((b) => b.displayStatus === "open"), "a category word finds open batches of that category");
+  assert.deepEqual(await ask("Do you have any durianfruitnotexist?"), [], "an unavailable crop returns no unrelated cards");
+  const soon = await ask("Which harvests are arriving soon?");
+  assert.ok(soon.length > 0 && soon.every((b) => b.displayStatus === "open"), "a generic request lists open harvests only");
+  assert.deepEqual(await ask("Explain how pre-ordering works."), [], "a how-to question does not pad the answer with unrelated batches");
+});
+
 test("A03 assistant: quota/outage degrade gracefully, input limits, rate limit", async () => {
   setEnv("GEMINI_API_KEY", "mock-gemini-key");
   aiState.mode = "quota";

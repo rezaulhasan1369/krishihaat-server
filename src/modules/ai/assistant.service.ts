@@ -1,5 +1,6 @@
 import { env } from "../../config/env";
 import { AppError } from "../../utils/errors";
+import { CROP_CATEGORIES } from "../../constants";
 import { listPublicBatches } from "../batch/batch.service";
 import { generateText } from "./gemini.client";
 
@@ -26,16 +27,23 @@ export interface ChatTurn { role: "user" | "assistant"; text: string }
 // eslint-disable-next-line no-control-regex -- intentionally strips control characters from untrusted input
 const clean = (s: string) => s.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, " ").replace(/<\/?(user_message|verified_marketplace_data)>/gi, " ").trim();
 
-const STOP = new Set(["the", "a", "an", "is", "are", "of", "in", "for", "to", "and", "or", "me", "my", "i", "do", "you", "have", "any", "what", "which", "can", "show", "find", "get", "buy", "want", "need", "with", "from", "on", "at", "how", "much", "does", "it", "please", "about", "available", "harvest", "harvests", "batch", "batches"]);
-const keywords = (m: string) => [...new Set(m.toLowerCase().match(/[a-z]{3,}/g) ?? [])].filter((w) => !STOP.has(w)).slice(0, 4);
+const STOP = new Set(["the", "a", "an", "is", "are", "of", "in", "for", "to", "and", "or", "me", "my", "i", "do", "you", "have", "any", "what", "which", "can", "show", "find", "get", "buy", "want", "need", "with", "from", "on", "at", "how", "much", "does", "it", "please", "about", "available", "harvest", "harvests", "batch", "batches", "which", "arriving", "arrive", "arrives", "soon", "upcoming", "next", "coming", "fresh", "now", "today", "pre", "order", "orders", "preorder", "show", "list", "tell", "there", "any", "some", "many", "are", "was", "were", "will", "how", "works", "work", "explain"]);
+// Plural -> singular so "mangoes" finds Mango and "vegetables" finds the Vegetable category.
+const singular = (w: string) => (w.length > 4 && w.endsWith("ies") ? `${w.slice(0, -3)}y` : w.length > 4 && w.endsWith("oes") ? w.slice(0, -2) : w.length > 3 && w.endsWith("s") && !w.endsWith("ss") ? w.slice(0, -1) : w);
+const keywords = (m: string) => [...new Set((m.toLowerCase().match(/[a-z]{3,}/g) ?? []).filter((w) => !STOP.has(w)).map(singular))].slice(0, 4);
 
 async function marketplaceContext(message: string) {
   const seen = new Map<string, Awaited<ReturnType<typeof listPublicBatches>>["items"][number]>();
-  for (const k of keywords(message)) {
-    for (const b of (await listPublicBatches({ q: k, sort: "date-asc", page: 1, perPage: 6 })).items) seen.set(b.id, b);
+  const ks = keywords(message);
+  for (const k of ks) {
+    const cat = CROP_CATEGORIES.find((c) => c.toLowerCase().split(/[^a-z]+/).includes(k));
+    const rows = (await listPublicBatches(cat ? { category: cat, sort: "date-asc", page: 1, perPage: 6 } : { q: k, sort: "date-asc", page: 1, perPage: 6 })).items;
+    for (const b of rows) if (b.displayStatus === "open") seen.set(b.id, b);
     if (seen.size >= 8) break;
   }
-  if (!seen.size) for (const b of (await listPublicBatches({ sort: "date-asc", page: 1, perPage: 6 })).items) seen.set(b.id, b);
+  // Specific words that matched nothing mean "we have none" (never pad with unrelated batches). Generic list requests ("arriving soon") show the earliest open harvests.
+  const generic = !ks.length && /arriv|soon|upcoming|available|latest|new|open|harvest|browse|list|show/i.test(message);
+  if (!seen.size && generic) for (const b of (await listPublicBatches({ sort: "date-asc", page: 1, perPage: 8 })).items) if (b.displayStatus === "open") seen.set(b.id, b);
   return [...seen.values()].filter((b) => b.displayStatus === "open").slice(0, 8);
 }
 
