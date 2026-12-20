@@ -141,14 +141,20 @@ test("D07 Gemini failures degrade honestly: quota, 5xx, empty answer, missing ke
 test("D08 the dedicated AI rate limiter protects the free-tier quota (per operator)", async () => {
   reset();
   const limited = createApp({ windowMs: 60_000, authMax: 100_000, apiMax: 100_000, writeMax: 100_000, aiMax: 3 });
-  const a = request.agent(limited); await a.post("/api/auth/sign-in/email").set("Origin", ORIGIN).send({ email: op.email, password: "Passw0rd!x" });
+  // The limited app is a separate instance: sign in there with the cookie, mint the bearer JWT from that cookie session, and use only the JWT for business calls.
+  const signIn = async (email: string) => {
+    const ag = request.agent(limited); await ag.post("/api/auth/sign-in/email").set("Origin", ORIGIN).send({ email, password: "Passw0rd!x" });
+    const jwt = (await ag.get("/api/auth/token")).body.token as string;
+    return (u: string) => request(limited).post(u).set("Origin", ORIGIN).set("Authorization", `Bearer ${jwt}`);
+  };
+  const a = { post: await signIn(op.email) };
   const codes: number[] = [];
-  for (let i = 0; i < 5; i++) codes.push((await a.post("/api/ai/batch-description").set("Origin", ORIGIN).send(body())).status);
+  for (let i = 0; i < 5; i++) codes.push((await a.post("/api/ai/batch-description").send(body())).status);
   assert.deepEqual(codes, [200, 200, 200, 429, 429]);
   assert.equal(ai.calls.length, 3, "blocked requests never reach Gemini");
   // a different operator session has its own budget
-  const b = request.agent(limited); await b.post("/api/auth/sign-in/email").set("Origin", ORIGIN).send({ email: op2.email, password: "Passw0rd!x" });
-  assert.equal((await b.post("/api/ai/batch-description").set("Origin", ORIGIN).send(body())).status, 200);
+  const b = { post: await signIn(op2.email) };
+  assert.equal((await b.post("/api/ai/batch-description").send(body())).status, 200);
 });
 
 test("D09 the existing Add Batch workflow is unchanged (description stays an ordinary editable field)", async () => {
@@ -163,9 +169,10 @@ test("D09 the existing Add Batch workflow is unchanged (description stays an ord
 
 test("D10 the Harvest Assistant keeps working through the shared Gemini client", async () => {
   reset();
-  const r = await request(app).post("/api/assistant/chat").set("Origin", ORIGIN).send({ message: "mangoes from Rajshahi" });
+  const buyer = await register("user", "d10"); // the assistant is buyer-only
+  const r = await buyer.agent.post("/api/assistant/chat").set("Origin", ORIGIN).send({ message: "mangoes from Rajshahi" });
   assert.equal(r.status, 200); assert.equal(r.body.data.aiGenerated, true); assert.equal(ai.calls.length, 1);
   reset("error");
-  const d = await request(app).post("/api/assistant/chat").set("Origin", ORIGIN).send({ message: "mangoes" });
+  const d = await buyer.agent.post("/api/assistant/chat").set("Origin", ORIGIN).send({ message: "mangoes" });
   assert.equal(d.status, 200); assert.equal(d.body.data.aiGenerated, false); assert.equal(d.body.data.reply, null);
 });

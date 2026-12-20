@@ -16,7 +16,29 @@ export const tomorrow = (days = 2) => new Date(Date.now() + days * 86_400_000 + 
 
 export async function boot() { await connectDatabase(); await ensureIndexes(); }
 
-export interface Actor { id: string; email: string; agent: ReturnType<typeof request.agent>; token: string }
+export type Agent = ReturnType<typeof request.agent>;
+export interface Actor { id: string; email: string; agent: Agent; /** raw cookie-session agent (no bearer attached) */ cookieAgent: Agent; token: string; jwt: string }
+
+/**
+ * Business routes accept ONLY a bearer JWT (Challenge 2). This wraps a cookie-session agent so every request to a
+ * non-/api/auth path automatically carries the actor's JWT, exactly like the browser client does.
+ */
+function withBearer(agent: Agent, jwt: () => string): Agent {
+  const methods = new Set(["get", "post", "put", "patch", "delete", "head"]);
+  return new Proxy(agent, {
+    get(target, prop, recv) {
+      const v = Reflect.get(target, prop, recv);
+      if (typeof prop === "string" && methods.has(prop) && typeof v === "function") {
+        return (url: string, ...rest: unknown[]) => {
+          const t = (v as (...a: unknown[]) => request.Test).call(target, url, ...rest);
+          if (!String(url).startsWith("/api/auth")) t.set("Authorization", `Bearer ${jwt()}`);
+          return t;
+        };
+      }
+      return typeof v === "function" ? (v as (...a: unknown[]) => unknown).bind(target) : v;
+    },
+  }) as Agent;
+}
 
 /** Registers a throwaway identity through the real Better Auth endpoint (cookie session kept by the agent). */
 export async function register(kind: "user" | "operator", tag = "t"): Promise<Actor> {
@@ -26,7 +48,11 @@ export async function register(kind: "user" | "operator", tag = "t"): Promise<Ac
   if (kind === "operator") { body.accountType = "operator"; body.farmName = "ZZ Test Farm"; }
   const r = await agent.post("/api/auth/sign-up/email").set("Origin", ORIGIN).send(body);
   if (r.status !== 200) throw new Error(`register failed ${r.status} ${JSON.stringify(r.body).slice(0, 120)}`);
-  return { id: r.body.user.id, email, agent, token: r.body.token };
+  const t = await agent.get("/api/auth/token");
+  if (t.status !== 200 || !t.body?.token) throw new Error(`token failed ${t.status}`);
+  const actor = { id: r.body.user.id as string, email, cookieAgent: agent, token: r.body.token as string, jwt: t.body.token as string } as Actor;
+  actor.agent = withBearer(agent, () => actor.jwt);
+  return actor;
 }
 /** Controlled bootstrap used ONLY by tests: elevate a throwaway account directly in the database (there is no API for this). */
 export async function makeAdmin(a: Actor) { await User.updateOne({ _id: a.id }, { $set: { role: "admin" } }); }

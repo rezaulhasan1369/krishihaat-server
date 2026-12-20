@@ -1,9 +1,10 @@
 import { Router } from "express";
-import { authenticate, optionalAuth, requireVerifiedOperator } from "../../middleware/auth";
+import { verifyToken, verifyUser, verifyOperator } from "../../middleware/auth";
 import { assistantCtl } from "./ai.controller";
 
 const r = Router();
-r.post("/assistant/chat", optionalAuth, assistantCtl.chat);
+// Buyer-only: the Harvest Assistant answers signed-in buyers (verified bearer JWT, role "user").
+r.post("/assistant/chat", verifyToken, verifyUser, assistantCtl.chat);
 // Operators only (admins are deliberately excluded). Mounted under /api/ai so the dedicated AI rate limiter applies.
-r.post("/ai/batch-description", authenticate, requireVerifiedOperator, assistantCtl.describeBatch);
+r.post("/ai/batch-description", verifyToken, verifyOperator, assistantCtl.describeBatch);
 export default r;

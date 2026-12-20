@@ -46,7 +46,10 @@ test("B12 valid login", async () => {
   const agent = request.agent(app);
   const r = await agent.post("/api/auth/sign-in/email").set("Origin", ORIGIN).send({ email: a.email.toUpperCase(), password: PASSWORD });
   assert.equal(r.status, 200);
-  assert.equal((await agent.get("/api/users/me")).status, 200);
+  // Challenge 2: the session cookie establishes the session; business routes need the bearer JWT it can mint.
+  assert.equal((await agent.get("/api/users/me")).status, 401, "a session cookie alone is not accepted on a business route");
+  const jwt = (await agent.get("/api/auth/token")).body.token as string;
+  assert.equal((await agent.get("/api/users/me").set("Authorization", `Bearer ${jwt}`)).status, 200);
 });
 
 test("B13 invalid login rejection", async () => {
