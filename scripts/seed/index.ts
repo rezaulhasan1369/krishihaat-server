@@ -1,4 +1,5 @@
 import { env } from "../../src/config/env";
+import { reconcile } from "../migrate-r1";
 import { runSeed, verifyIntegrity } from "./run";
 
 (async () => {
@@ -7,6 +8,7 @@ import { runSeed, verifyIntegrity } from "./run";
     process.exit(2);
   }
   const report = await runSeed();
+  await reconcile(true); // fill the assignment-named twins and snapshot fields (additive, idempotent)
   console.log("Seed complete. Demo records now in database:", JSON.stringify({ users: report.users, crops: report.crops, batches: report.batches, orders: report.orders, payments: report.payments }));
   console.log("Newly created this run:", JSON.stringify(report.created));
   if (report.credentialsFile) console.log("Demo credentials were generated into a git-ignored local file (not printed).");

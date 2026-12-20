@@ -90,7 +90,7 @@ export async function reconcileTransaction(transactionId: string, hintValId?: st
       const v = await validatePayment(valId);
       if (v.transactionId !== transactionId) { await note(); return { payment: pay, status: "unverified" }; } // a receipt for a DIFFERENT transaction proves nothing here
       if (!["VALID", "VALIDATED"].includes(v.status)) { await note(); return { payment: pay, status: "unverified" }; }
-      await applyGatewayResult({ transactionId, status: "VALID", amount: v.amount, currency: v.currency, gatewayRef: v.bankTranId ?? v.valId, method: v.method, riskLevel: v.riskLevel });
+      await applyGatewayResult({ transactionId, status: "VALID", amount: v.amount, currency: v.currency, gatewayRef: v.bankTranId ?? v.valId, valId: v.valId, method: v.method, riskLevel: v.riskLevel });
     } else if (verdict) {
       await applyGatewayResult({ transactionId, status: verdict });
     }

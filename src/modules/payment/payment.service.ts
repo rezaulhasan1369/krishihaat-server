@@ -30,10 +30,15 @@ export async function createPaymentRecord(buyerId: string, orderId: string, meth
   if (!(o.status === "pending" || o.status === "failed") || o.paymentState !== "unpaid") throw invalidState("Only unpaid orders awaiting payment can be paid.");
   const open = await Payment.countDocuments({ orderId: o._id, gatewayStatus: "INITIATED" });
   if (open >= MAX_OPEN_ATTEMPTS) throw conflict("Too many unfinished payment attempts for this order. Please wait a few minutes and try again.");
+  const tranId = newTransactionId();
   const p = await Payment.create({
-    transactionId: newTransactionId(), orderId: o._id, batchId: o.batchId, buyerId: o.buyerId, operatorId: o.operatorId,
+    transactionId: tranId, orderId: o._id, batchId: o.batchId, buyerId: o.buyerId, operatorId: o.operatorId,
     amount: o.amount, currency: CURRENCY, method, gatewayStatus: "INITIATED", source,
+    // Snapshots for the transaction table (taken from the order, which already holds the batch/buyer snapshots).
+    buyerEmail: o.buyerEmail, operatorEmail: o.operatorEmail, cropName: o.cropName,
   });
+  // The order points at its latest open attempt; once a capture is allocated it points at that capture (see applyGatewayResult).
+  await Order.updateOne({ _id: o._id, paymentState: "unpaid" }, { $set: { tranId } });
   return p.toObject();
 }
 
@@ -43,6 +48,8 @@ export interface GatewayResult {
   amount?: number;
   currency?: string;
   gatewayRef?: string;
+  /** Gateway validation id (val_id) of the captured payment. */
+  valId?: string;
   method?: string;
   verifiedAt?: Date;
   /** Gateway risk indicator from the validation API ("0" safe, "1" risky). A risky capture is recorded but HELD for manual review. */
@@ -74,7 +81,7 @@ export async function applyGatewayResult(r: GatewayResult): Promise<{ outcome: A
       const verifiedAt = r.verifiedAt ?? new Date();
       const from: GatewayStatus[] = r.releaseHeld ? ["VALID"] : r.status === "VALID" ? ["INITIATED", "FAILED", "CANCELLED"] : ["INITIATED"];
       const claim = (set: Record<string, unknown>) =>
-        Payment.findOneAndUpdate({ _id: pay._id, gatewayStatus: { $in: from }, ...(r.releaseHeld ? { allocation: "held" } : {}) }, { $set: { method: r.method ?? pay.method, gatewayRef: r.gatewayRef ?? pay.gatewayRef, verifiedAt: r.releaseHeld ? pay.verifiedAt ?? verifiedAt : verifiedAt, ...(r.riskLevel !== undefined ? { riskLevel: r.riskLevel } : {}), ...set } }, { returnDocument: "after", session }).lean<PaymentDoc>();
+        Payment.findOneAndUpdate({ _id: pay._id, gatewayStatus: { $in: from }, ...(r.releaseHeld ? { allocation: "held" } : {}) }, { $set: { method: r.method ?? pay.method, gatewayRef: r.gatewayRef ?? pay.gatewayRef, ...(r.valId ? { valId: r.valId } : {}), verifiedAt: r.releaseHeld ? pay.verifiedAt ?? verifiedAt : verifiedAt, ...(r.riskLevel !== undefined ? { riskLevel: r.riskLevel } : {}), ...set } }, { returnDocument: "after", session }).lean<PaymentDoc>();
       const dup = () => { result = { outcome: "duplicate", payment: pay }; };
 
       if (r.status === "CANCELLED" || r.status === "FAILED") {
@@ -124,12 +131,12 @@ export async function applyGatewayResult(r: GatewayResult): Promise<{ outcome: A
       const stock = eligible
         ? await Batch.findOneAndUpdate(
             { _id: order.batchId, status: "open", $expr: { $lte: [{ $add: ["$soldKg", order.quantityKg] }, "$totalKg"] } },
-            { $inc: { soldKg: order.quantityKg } }, { session })
+            { $inc: { soldKg: order.quantityKg, availableKg: -order.quantityKg } }, { session })
         : null;
       if (stock) {
         const p = await claim({ ...captured, allocation: "allocated" });
         if (!p) throw conflict("Payment was processed concurrently."); // aborts the transaction (the stock increment is rolled back)
-        await Order.updateOne({ _id: order._id }, { $set: { status: "confirmed", paymentState: "paid" } }, { session });
+        await Order.updateOne({ _id: order._id }, { $set: { status: "confirmed", paymentState: "paid", tranId: pay.transactionId } }, { session });
         result = { outcome: "confirmed", payment: p };
       } else {
         const reason = !orderReady ? "ORDER_NOT_PAYABLE" : !batch || batch.status !== "open" ? "BATCH_UNAVAILABLE" : !operator || operator.status !== "active" || !operator.verified ? "OPERATOR_INELIGIBLE" : dhakaDayKey(batch.harvestDate) < dhakaDayKey() ? "HARVEST_CLOSED" : "INVENTORY_UNAVAILABLE";

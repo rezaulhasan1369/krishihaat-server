@@ -39,13 +39,16 @@ export function toOrderDto(o: any, extra: { buyerName?: string; buyerPhone?: str
     id: s(o._id), batchId: s(o.batchId), buyerId: s(o.buyerId), buyerName: extra.buyerName ?? o.contactName, buyerPhone: extra.buyerPhone ?? o.contactPhone,
     deliveryDistrict: o.deliveryDistrict, deliveryAddress: o.deliveryAddress, quantityKg: o.quantityKg, unitPrice: o.unitPrice,
     deliveryCharge: o.deliveryCharge, amount: o.amount, status: o.status, paymentState: o.paymentState, batchTitle: o.batchTitle, createdAt: iso(o.createdAt),
+    // Snapshots stored on the order (absent only for orders whose parents no longer exist).
+    ...(o.cropName ? { cropName: o.cropName } : {}), ...(o.farmName ? { farmName: o.farmName } : {}), ...(o.harvestDate ? { harvestDate: iso(o.harvestDate) } : {}),
+    ...(o.image ? { image: o.image } : {}), ...(o.tranId ? { tranId: o.tranId } : {}),
   };
 }
 
 export function toPaymentDto(p: any, ctx: { buyerName?: string; operatorName?: string; cropName?: string; batchTitle?: string } = {}) {
   return {
     id: s(p._id), transactionId: p.transactionId, orderId: s(p.orderId), buyerName: ctx.buyerName ?? "", operatorName: ctx.operatorName ?? "",
-    cropName: ctx.cropName ?? "", batchTitle: ctx.batchTitle ?? "", amount: p.amount, currency: p.currency, method: p.method,
+    cropName: p.cropName ?? ctx.cropName ?? "", batchTitle: ctx.batchTitle ?? "", amount: p.amount, currency: p.currency, method: p.method,
     status: p.gatewayStatus, refundStatus: p.refundStatus, paidAt: iso(p.verifiedAt ?? p.createdAt), synthetic: p.source === "synthetic" || !!p.synthetic,
     source: p.source ?? (p.synthetic ? "synthetic" : "sandbox"), allocation: p.allocation ?? "none", reason: p.failureReason ?? undefined, refundRef: p.refundRef ?? undefined, refundEvidence: p.refundEvidence ?? "none", riskLevel: p.riskLevel ?? undefined,
   };

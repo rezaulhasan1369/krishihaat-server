@@ -1,9 +1,20 @@
 import { Schema, model, models, type InferSchemaType, type Model, type Types } from "mongoose";
+import { mirrorFields } from "../../shared/mirror";
 import { ALLOCATIONS, CURRENCY, GATEWAY_STATUSES, PAYMENT_SOURCES, REFUND_EVIDENCE, REFUND_STATUSES } from "../../constants";
 
 const paymentSchema = new Schema(
   {
     transactionId: { type: String, required: true, trim: true, maxlength: 64 },
+    /** Assignment-named twins: tranId = transactionId, status = gatewayStatus, cardType = method (kept in step by mirrorFields). */
+    tranId: { type: String, maxlength: 64 },
+    status: { type: String, enum: GATEWAY_STATUSES },
+    cardType: { type: String, trim: true, maxlength: 40 },
+    /** Gateway validation id (val_id) of the verified capture; absent when the gateway never issued one (failed, cancelled, synthetic). */
+    valId: { type: String, trim: true, maxlength: 80 },
+    /** Snapshots for the transaction table / reconciliation (copied from the order and batch when the attempt is created). */
+    buyerEmail: { type: String, lowercase: true, trim: true, maxlength: 160 },
+    operatorEmail: { type: String, lowercase: true, trim: true, maxlength: 160 },
+    cropName: { type: String, trim: true, maxlength: 80 },
     orderId: { type: Schema.Types.ObjectId, ref: "Order", required: true },
     batchId: { type: Schema.Types.ObjectId, ref: "Batch", required: true },
     buyerId: { type: Schema.Types.ObjectId, ref: "User", required: true },
@@ -44,6 +55,7 @@ const paymentSchema = new Schema(
   },
   { collection: "payments", timestamps: true, versionKey: false },
 );
+mirrorFields(paymentSchema, [["transactionId", "tranId"], ["gatewayStatus", "status"], ["method", "cardType"]]);
 paymentSchema.index({ transactionId: 1 }, { unique: true, name: "uniq_transaction" });
 // Every verified capture stays recorded (several VALID rows per order are possible), but at most ONE of them may be
 // allocated to the order / consume inventory. This index is the database-level guarantee behind that invariant.

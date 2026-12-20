@@ -33,6 +33,8 @@ async function build(db: import("mongodb").Db) {
         // input:false => a client can NEVER set these through any Better Auth endpoint (sign-up, update-user).
         role: { type: "string", required: false, defaultValue: "user", input: false },
         verified: { type: "boolean", required: false, defaultValue: false, input: false },
+        isVerified: { type: "boolean", required: false, defaultValue: false, input: false }, // assignment-named twin of `verified`
+
         status: { type: "string", required: false, defaultValue: "active", input: false },
         isDemo: { type: "boolean", required: false, defaultValue: false, input: false },
         phone: { type: "string", required: false, input: true },
@@ -82,7 +84,7 @@ async function build(db: import("mongodb").Db) {
             // Role is derived server-side. Only "operator" may be requested; admin can never be self-assigned.
             const body = (ctx?.body ?? {}) as Record<string, unknown>;
             const isOperator = body.accountType === "operator";
-            return { data: { ...user, email: String(user.email).toLowerCase().trim(), role: isOperator ? "operator" : "user", verified: false, status: "active", isDemo: false } };
+            return { data: { ...user, email: String(user.email).toLowerCase().trim(), role: isOperator ? "operator" : "user", verified: false, isVerified: false, status: "active", isDemo: false } };
           },
         },
       },

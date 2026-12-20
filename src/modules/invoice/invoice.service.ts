@@ -28,7 +28,10 @@ export async function buildInvoice(actor: AuthUser, orderId: string): Promise<{ 
   const total = round2(subtotal + order.deliveryCharge);
   if (Math.abs(total - order.amount) > 0.005) throw new AppError("INTERNAL_ERROR", "The stored order amounts are inconsistent; the invoice was not issued.");
 
-  const [buyer, batch] = await Promise.all([User.findById(order.buyerId, { name: 1 }).lean(), batchById(order.batchId)]);
+  // Historical truth: an invoice is built from the SNAPSHOTS stored on the order when it was placed (buyer, farm, crop). The live batch / profile
+  // is consulted only for orders that pre-date the snapshots and could not be backfilled, so renaming a crop or a farm never rewrites a past invoice.
+  const needsLookup = !order.buyerName || !order.farmName || !order.cropName;
+  const [buyer, batch] = needsLookup ? await Promise.all([User.findById(order.buyerId, { name: 1 }).lean(), batchById(order.batchId)]) : [null, null];
   const source = (payment.source ?? (payment.synthetic ? "synthetic" : "sandbox")) as InvoiceMode;
   const issued = payment.verifiedAt ?? payment.createdAt;
   const generatedAt = new Date();
@@ -39,14 +42,14 @@ export async function buildInvoice(actor: AuthUser, orderId: string): Promise<{ 
     orderRef: String(order._id).slice(-8).toUpperCase(),
     orderDate: order.createdAt,
     paidAt: issued ?? null,
-    buyerName: buyer?.name ?? order.contactName,
+    buyerName: order.buyerName ?? buyer?.name ?? order.contactName,
     deliveryName: order.contactName,
     deliveryAddress: order.deliveryAddress,
     deliveryDistrict: order.deliveryDistrict,
     deliveryPhone: order.contactPhone,
-    farmerGroup: batch?.farmName || batch?.operatorName || "Farmer group",
+    farmerGroup: order.farmName || batch?.farmName || batch?.operatorName || "Farmer group",
     batchTitle: order.batchTitle,
-    cropName: batch?.cropName || "-",
+    cropName: order.cropName || batch?.cropName || "-",
     quantityKg: order.quantityKg,
     pricePerKg: order.unitPrice,
     subtotal,

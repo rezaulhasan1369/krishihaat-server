@@ -108,7 +108,11 @@ export async function createBatch(actor: AuthUser, input: { cropId: string; harv
   const id = await inTx(async (session) => {
     const c = await Crop.findOneAndUpdate({ _id: oid(input.cropId, "Crop"), active: true }, { $currentDate: { updatedAt: true } }, { session }); // touch: a concurrent crop delete/deactivate conflicts
     if (!c) throw new AppError("VALIDATION_ERROR", "The selected crop is no longer available.", [{ path: "cropId", message: "Crop unavailable." }]);
-    const [doc] = await Batch.create([{ ...input, cropId: crop._id, harvestDate: harvestDateOf(input.harvestDate), operatorId: oid(actor.id), soldKg: 0, status: "open" }], { session });
+    const [doc] = await Batch.create([{
+      ...input, cropId: crop._id, harvestDate: harvestDateOf(input.harvestDate), operatorId: oid(actor.id), soldKg: 0, availableKg: input.totalKg, status: "open",
+      // Snapshots (assignment fields): later edits of the crop or of the operator's profile never rewrite this batch's history.
+      cropName: crop.name, category: crop.category, operatorName: actor.name, operatorEmail: actor.email, farmName: actor.doc.farmName,
+    }], { session });
     return doc._id;
   });
   return (await oneJoined(id))!;
@@ -137,9 +141,14 @@ export async function updateBatch(actor: AuthUser, id: string, patch: { harvestD
     const crop = await Crop.findOne({ _id: oid(patch.cropId, "Crop"), active: true }).lean();
     if (!crop) throw new AppError("VALIDATION_ERROR", "The selected crop does not exist or is inactive.", [{ path: "cropId", message: "Unknown crop." }]);
     next.cropId = crop._id;
+    next.cropName = crop.name;
+    next.category = crop.category;
   }
+  // Stored availableKg moves with totalKg. The filter below pins soldKg to the value read here, so a sale that lands in between
+  // makes this edit conflict (the operator reloads) instead of leaving availableKg inconsistent with soldKg.
+  if (patch.totalKg !== undefined) next.availableKg = round2(total - b.soldKg);
   // Guard in the filter: concurrent sale/cancel cannot be overwritten by this edit.
-  const upd = await Batch.findOneAndUpdate({ _id: b._id, status: "open", soldKg: { $lte: total } }, { $set: next }, { returnDocument: "after", runValidators: true });
+  const upd = await Batch.findOneAndUpdate({ _id: b._id, status: "open", soldKg: b.soldKg }, { $set: next }, { returnDocument: "after", runValidators: true });
   if (!upd) throw conflict("The batch changed while you were editing it. Please reload and try again.");
   return (await oneJoined(b._id))!;
 }

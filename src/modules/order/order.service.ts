@@ -1,5 +1,5 @@
 import type { QueryFilter as FilterQuery } from "mongoose";
-import { Batch, Order, Payment, User, type OrderDoc } from "../../models";
+import { Batch, Crop, Order, Payment, User, type OrderDoc } from "../../models";
 import type { AuthUser } from "../../middleware/auth";
 import { AppError, conflict, forbidden, invalidState, notFound } from "../../utils/errors";
 import { dhakaDayKey, oid, pageOf, round2 } from "../../utils/helpers";
@@ -24,7 +24,7 @@ export async function createOrder(buyer: AuthUser, input: { batchId: string; qua
     return await inTx(async (session) => {
       const batch = await Batch.findById(oid(input.batchId, "Batch"), null, { session }).lean();
       if (!batch) throw new AppError("VALIDATION_ERROR", "The selected harvest batch does not exist.", [{ path: "batchId", message: "Unknown batch." }]);
-      const operator = await User.findById(batch.operatorId, { status: 1, verified: 1 }, { session }).lean();
+      const operator = await User.findById(batch.operatorId, { status: 1, verified: 1, email: 1, farmName: 1 }, { session }).lean();
       const unavailable = (why: string) => invalidState(`This batch cannot accept orders: ${why}.`);
       if (batch.status !== "open") throw unavailable(`it is ${batch.status}`);
       if (!operator || operator.status !== "active" || !operator.verified) throw unavailable("the operator is not currently active");
@@ -40,8 +40,12 @@ export async function createOrder(buyer: AuthUser, input: { batchId: string; qua
       const touched = await Batch.updateOne({ _id: batch._id, status: "open" }, { $currentDate: { updatedAt: true } }, { session });
       if (!touched.matchedCount) throw unavailable("it is no longer open");
       const amount = round2(input.quantityKg * batch.pricePerKg + batch.deliveryCharge);
+      // Snapshots: copied from the batch (which holds the crop/operator snapshots); older batches fall back to the live crop record.
+      const cropName = batch.cropName ?? (await Crop.findById(batch.cropId, { name: 1 }, { session }).lean())?.name;
       const [doc] = await Order.create([{
         buyerId: buyerOid, batchId: batch._id, operatorId: batch.operatorId, batchTitle: batch.title,
+        cropName, image: batch.image, harvestDate: batch.harvestDate, operatorEmail: batch.operatorEmail ?? operator.email, farmName: batch.farmName ?? operator.farmName,
+        buyerName: buyer.name, buyerEmail: buyer.email,
         contactName: input.contactName, contactPhone: input.contactPhone, deliveryAddress: input.deliveryAddress, deliveryDistrict: input.deliveryDistrict,
         quantityKg: input.quantityKg, unitPrice: batch.pricePerKg, deliveryCharge: batch.deliveryCharge, amount, status: "pending", paymentState: "unpaid",
         ...(input.requestKey ? { requestKey: input.requestKey } : {}),

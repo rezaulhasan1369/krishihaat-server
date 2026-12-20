@@ -1,5 +1,6 @@
 import { Schema, model, models, type InferSchemaType, type Model, type Types } from "mongoose";
 import { CROP_CATEGORIES } from "../../constants";
+import { mirrorFields } from "../../shared/mirror";
 
 const cropSchema = new Schema(
   {
@@ -9,10 +10,13 @@ const cropSchema = new Schema(
     season: { type: String, trim: true, maxlength: 60, default: "" },
     description: { type: String, trim: true, maxlength: 600, default: "" },
     active: { type: Boolean, default: true },
+    /** Assignment-named twin of `active` (kept in step by mirrorFields). */
+    isActive: { type: Boolean, default: true },
     isDemo: { type: Boolean, default: false },
   },
   { collection: "crops", timestamps: true, versionKey: false },
 );
+mirrorFields(cropSchema, [["active", "isActive"]]);
 cropSchema.index({ name: 1 }, { unique: true, collation: { locale: "en", strength: 2 }, name: "uniq_name_ci" });
 cropSchema.index({ category: 1, active: 1 }, { name: "category_active" });
 

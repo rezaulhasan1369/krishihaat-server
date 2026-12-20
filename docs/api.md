@@ -6,7 +6,7 @@ Success: `{ "success": true, "data": … }` (201 on creation). Error: `{ "succes
 Codes: `VALIDATION_ERROR` 400, `UNAUTHENTICATED` 401, `FORBIDDEN`/`ACCOUNT_SUSPENDED`/`OPERATOR_NOT_VERIFIED` 403, `NOT_FOUND` 404, `CONFLICT`/`INVALID_STATE` 409, `RATE_LIMITED` 429, `INTERNAL_ERROR` 500, `DEPENDENCY_UNAVAILABLE` 503.
 The CP-01 health endpoints keep their original envelopes (`message` field, `{success:false,message}` on 503).
 
-Authentication: Better Auth session cookie (`__Secure-better-auth.session_token`, `HttpOnly; Secure; SameSite=None` in production) **or** `Authorization: Bearer <session token>` **or** `Authorization: Bearer <JWT>` (from `GET /api/auth/token`, 15 min, audience `krishihaat-api`). The role, verification and status are always re-read from MongoDB.
+Authentication (Challenge 2): every protected business endpoint requires `Authorization: Bearer <JWT>` — a signed, session-bound JWT from `GET /api/auth/token` (15 min, audience `krishihaat-api`). Middleware: `verifyToken` → 401 `UNAUTHENTICATED` when the token is missing, malformed, forged, expired or its session is gone; then `verifyUser` (buyer), `verifyOperator` (operator **and** admin-verified; 403 `OPERATOR_NOT_VERIFIED` otherwise) or `verifyAdmin` → 403 `FORBIDDEN` for the wrong role. The Better Auth session cookie (`__Secure-better-auth.session_token`, `HttpOnly; Secure; SameSite=None` in production) is used only on `/api/auth/*` to establish a session, mint/renew the JWT and sign out; a cookie — or a Better Auth *session token* sent as a bearer — never authenticates a business route. Public (no token): `GET /api/batches`, `/api/batches/latest`, `/api/batches/:id`, `/api/crops`, `/api/crops/:id`, `/api/health*` and the payment-gateway callbacks (verified server-to-server). `POST /api/assistant/chat` is buyer-only. The role, verification and status are always re-read from MongoDB.
 
 ## Better Auth (`/api/auth/*`)
 `POST /sign-up/email` (name, email, password, optional `accountType: "user"|"operator"`, `farmName` (required for operators), phone, address, district) · `POST /sign-in/email` · `POST /sign-out` · `GET /get-session` · `GET /token` (JWT) · `GET /jwks` · `POST /sign-in/social` `{provider:"google"}` · `GET /callback/google`. `role`, `verified`, `status` can never be set by a client.
@@ -67,3 +67,16 @@ POST /api/orders  { …, "amount": 1 }
 GET /api/batches?q=mango&category=Fruit&sort=price-asc&page=1&perPage=9
 → 200 { "success":true, "data":{ "items":[…], "total":4, "page":1, "pageCount":1, "perPage":9 } }
 ```
+
+## Field reference (assignment names)
+Each collection stores the field names the assignment requires. Where the project's historical (and already-deployed) name differs, both are stored and kept in step by `src/shared/mirror.ts`; the legacy name stays authoritative for existing code.
+
+| Collection | Assignment fields |
+|---|---|
+| `users` | name, email, image, role, phone, district, address, farmName, **isVerified** (= `verified`), createdAt |
+| `crops` | name, category, image, season, description, **isActive** (= `active`), createdAt |
+| `batches` | cropId, **cropName**, **category**, title, description, image, district, harvestDate, totalKg, **availableKg** (= totalKg − soldKg, moved atomically with `soldKg`), pricePerKg, minOrderKg, deliveryCharge, status, **operatorName**, **operatorEmail**, **farmName**, createdAt |
+| `orders` | batchId, batchTitle, **cropName**, **image**, **harvestDate**, **operatorEmail**, **farmName**, **buyerName**, **buyerEmail**, **buyerPhone**, deliveryAddress, deliveryDistrict, quantityKg, **pricePerKg** (= unitPrice), deliveryCharge, **totalAmount** (= amount), status, **paymentStatus** (= paymentState), **tranId**, createdAt |
+| `payments` | orderId, batchId, **tranId** (= transactionId), **valId**, amount, currency, **status** (= gatewayStatus), **cardType** (= method), **buyerEmail**, **operatorEmail**, **cropName**, createdAt |
+
+Bold = added by the R1 reconciliation. Batch/order/payment snapshot fields are copied when the record is created and are never rewritten when a crop or profile is edited later; invoices read them. Existing payment security fields (`allocation`, `source`, `refundStatus`, `refundEvidence`, `riskLevel`, …) are unchanged. Historical documents are backfilled by `scripts/migrate-r1.ts` (additive, idempotent, dry-run by default; nothing is invented when a parent record no longer exists).

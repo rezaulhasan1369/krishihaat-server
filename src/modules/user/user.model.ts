@@ -1,5 +1,6 @@
 import { Schema, model, models, type InferSchemaType, type Model } from "mongoose";
 import { ACCOUNT_STATUSES, ROLES } from "../../constants";
+import { mirrorFields } from "../../shared/mirror";
 
 /**
  * `users` is the Better Auth user collection AND the application users collection (one source of truth).
@@ -19,6 +20,8 @@ const userSchema = new Schema(
     role: { type: String, enum: ROLES, default: "user", required: true },
     farmName: { type: String, trim: true, maxlength: 100 },
     verified: { type: Boolean, default: false },
+    /** Assignment-named twin of `verified` (kept in step by mirrorFields; see shared/mirror.ts). */
+    isVerified: { type: Boolean, default: false },
     status: { type: String, enum: ACCOUNT_STATUSES, default: "active", required: true },
     isDemo: { type: Boolean, default: false },
     createdAt: { type: Date, default: Date.now },
@@ -26,6 +29,7 @@ const userSchema = new Schema(
   },
   { collection: "users", timestamps: false, versionKey: false },
 );
+mirrorFields(userSchema, [["verified", "isVerified"]]);
 userSchema.index({ email: 1 }, { unique: true, name: "uniq_email" });
 userSchema.index({ role: 1, verified: 1, createdAt: -1 }, { name: "role_verified_created" });
 userSchema.index({ status: 1 }, { name: "status" });

@@ -18,8 +18,8 @@ async function main() {
   await connectDatabase();
   const db = mongoose.connection.db!;
   const [users, crops, batches, orders, payments] = await Promise.all([
-    User.find({}, { role: 1, verified: 1, status: 1, isDemo: 1 }).lean(),
-    Crop.find({}, { name: 1 }).lean(),
+    User.find({}, { role: 1, verified: 1, isVerified: 1, status: 1, isDemo: 1 }).lean(),
+    Crop.find({}).lean(),
     Batch.find({}).lean(),
     Order.find({}).lean(),
     Payment.find({}).lean(),
@@ -61,6 +61,28 @@ async function main() {
     return v;
   })());
   add("D17", "no role escalation residue: admins are never demo-flagged buyers/operators; operators have verified boolean", users.length, users.filter((u) => u.role === "operator" && typeof u.verified !== "boolean").map((u) => `user ${sid(u._id)}`));
+
+  // ---- R1 field reconciliation: assignment-named fields exist and agree with their legacy twins / sources ----
+  const near = (a: unknown, b: unknown) => typeof a === "number" && typeof b === "number" && Math.abs(a - b) < 1e-6;
+  add("D21", "users.isVerified equals users.verified; crops.isActive equals crops.active", users.length + crops.length, [
+    ...users.filter((u) => u.isVerified !== !!u.verified).map((u) => `user ${sid(u._id)}`),
+    ...crops.filter((c) => c.isActive !== (c.active !== false)).map((c) => `crop ${sid(c._id)}`),
+  ]);
+  add("D22", "batches.availableKg = totalKg - soldKg, and the crop/operator snapshot fields are present", batches.length, batches.filter((b) =>
+    !near(b.availableKg, round2(b.totalKg - b.soldKg)) || !b.cropName || !b.category || !b.operatorName || !b.operatorEmail || !b.farmName).map((b) => `batch ${sid(b._id)}`));
+  add("D23", "orders carry every assignment snapshot field and agree with unitPrice/amount/paymentState", orders.length, orders.filter((o) =>
+    !o.cropName || !o.image || !o.harvestDate || !o.operatorEmail || !o.farmName || !o.buyerName || !o.buyerEmail || !o.buyerPhone
+    || !near(o.pricePerKg, o.unitPrice) || !near(o.totalAmount, o.amount) || o.paymentStatus !== o.paymentState).map((o) => `order ${sid(o._id)}`));
+  add("D24", "orders.tranId names a payment attempt of that very order; paid orders point at their allocated payment", orders.length, orders.filter((o) => {
+    const ps = payments.filter((p) => sid(p.orderId) === sid(o._id));
+    if (o.paymentState === "paid") { const a = ps.find((p) => p.allocation === "allocated"); return !a || o.tranId !== a.transactionId; }
+    return o.tranId !== undefined && o.tranId !== null && !ps.some((p) => p.transactionId === o.tranId);
+  }).map((o) => `order ${sid(o._id)}`));
+  add("D25", "payments: tranId = transactionId, status = gatewayStatus, cardType = method; buyer/operator/crop snapshots agree with the order", payments.length, payments.filter((p) => {
+    const o = O.get(sid(p.orderId));
+    return p.tranId !== p.transactionId || p.status !== p.gatewayStatus || (p.cardType ?? "") !== (p.method ?? "")
+      || !o || p.buyerEmail !== o.buyerEmail || p.operatorEmail !== o.operatorEmail || p.cropName !== o.cropName;
+  }).map((p) => `payment ${sid(p._id)}`));
 
   // dashboard reconciliation (A28): the service numbers must equal an independent recomputation from raw documents
   const stats = (await adminDashboard()).stats;
