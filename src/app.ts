@@ -45,7 +45,7 @@ export function createApp(limits: { windowMs: number; authMax: number; apiMax: n
   app.get("/", (_req, res) => sendSuccess(res, { name: "KrishiHaat API", version: env.version }, "KrishiHaat API"));
 
   // Better Auth owns /api/auth/*. It must be mounted BEFORE express.json() (it reads the raw body itself).
-  app.all("/api/auth/*splat", limiters.auth, originGuard, withDatabase, (req, res, next) => {
+  app.all("/api/auth/*splat", limiters.session, limiters.auth, originGuard, withDatabase, (req, res, next) => {
     nodeHandler().then((h) => h(req, res), next);
   });
 
