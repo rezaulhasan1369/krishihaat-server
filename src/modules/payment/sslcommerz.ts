@@ -1,4 +1,6 @@
 import crypto from "node:crypto";
+import nodeHttp from "node:http";
+import nodeHttps from "node:https";
 import { env } from "../../config/env";
 import { CURRENCY } from "../../constants";
 import { AppError } from "../../utils/errors";
@@ -13,7 +15,7 @@ import { AppError } from "../../utils/errors";
  */
 const SANDBOX = "https://sandbox.sslcommerz.com";
 const base = () => env.sslcommerz.baseOverride ?? SANDBOX;
-const TIMEOUT_MS = 10_000;
+const TIMEOUT_MS = 12_000; // fail fast: the sandbox is geo-fenced and unreachable from some regions (see docs/security.md)
 
 export const gatewayConfigured = () => env.sslcommerz.enabled;
 
@@ -23,19 +25,34 @@ function creds() {
   return { store_id: env.sslcommerz.storeId!, store_passwd: env.sslcommerz.storePassword! };
 }
 
-async function http(url: string, init?: RequestInit): Promise<unknown> {
-  const ctl = new AbortController();
-  const t = setTimeout(() => ctl.abort(), TIMEOUT_MS);
-  try {
-    const r = await fetch(url, { ...init, signal: ctl.signal });
-    if (!r.ok) throw new AppError("PAYMENT_GATEWAY_ERROR", "The payment gateway returned an error.");
-    return await r.json();
-  } catch (e) {
-    if (e instanceof AppError) throw e;
-    throw new AppError("PAYMENT_GATEWAY_ERROR", "The payment gateway could not be reached. Please try again shortly.");
-  } finally {
-    clearTimeout(t);
-  }
+interface HttpInit { method?: string; headers?: Record<string, string>; body?: URLSearchParams }
+
+/**
+ * JSON over HTTP(S) with node:http(s) rather than fetch: the sandbox host is IPv4-only and can be slow to accept connections from
+ * serverless regions, and fetch (undici) gives up connecting after a fixed 10 s. Errors are logged without the URL (it can carry the store password).
+ */
+function http(url: string, init: HttpInit = {}): Promise<unknown> {
+  const u = new URL(url);
+  const lib = u.protocol === "http:" ? nodeHttp : nodeHttps;
+  const body = init.body?.toString();
+  const t0 = Date.now();
+  const fail = (m: string, tag: string) => { console.error(`[sslcommerz] ${u.pathname} ${tag}`); return new AppError("PAYMENT_GATEWAY_ERROR", m); };
+  return new Promise((resolve, reject) => {
+    const req = lib.request(u, { method: init.method ?? "GET", headers: { ...(init.headers ?? {}), ...(body ? { "Content-Length": Buffer.byteLength(body) } : {}) }, timeout: TIMEOUT_MS, family: 4 }, (res) => {
+      const chunks: Buffer[] = []; let size = 0;
+      res.on("data", (c: Buffer) => { size += c.length; if (size > 262_144) { req.destroy(); return; } chunks.push(c); });
+      res.on("end", () => {
+        if (Date.now() - t0 > 3000) console.warn(`[sslcommerz] slow response ${Date.now() - t0}ms from ${u.pathname}`);
+        if (!res.statusCode || res.statusCode < 200 || res.statusCode >= 300) return reject(fail("The payment gateway returned an error.", `HTTP ${res.statusCode}`));
+        try { resolve(JSON.parse(Buffer.concat(chunks).toString("utf8"))); } catch { reject(fail("The payment gateway returned an error.", "non-JSON body")); }
+      });
+      res.on("error", () => reject(fail("The payment gateway could not be reached. Please try again shortly.", "response stream error")));
+    });
+    req.on("timeout", () => req.destroy(new Error("timeout")));
+    req.on("error", (e: NodeJS.ErrnoException) => reject(fail("The payment gateway could not be reached. Please try again shortly.", `failed: ${e.code ?? e.name} after ${Date.now() - t0}ms`)));
+    if (body) req.write(body);
+    req.end();
+  });
 }
 
 export interface SessionInput {

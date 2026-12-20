@@ -13,3 +13,11 @@
 * **AI description generator**: verified operators only (admins and buyers get 403), dedicated rate limit (`RATE_LIMIT_AI_MAX`, default 8/min), strict input limits, operator facts delimited as data in the prompt, output screened for invented claims, never stored or auto-published; the Gemini key stays on the server.
 * **Admin vs batches**: admins have read-only access to batches (and a batch's order list); only the owning verified operator can create, edit, delete or change a batch status.
 * **Known limits**: in-memory rate limiter on serverless; no e-mail verification / password reset flow yet; no admin UI for demo credentials; Google OAuth awaits owner credentials.
+
+## Payment gateway reachability (SSLCommerz sandbox)
+
+`sandbox.sslcommerz.com:443` is **geo-fenced**: a multi-country TCP probe (12 vantage points) timed out everywhere outside Bangladesh, and serverless functions in `iad1`, `sin1`, `hnd1` and `bom1` all failed with a connect timeout. A Vercel-hosted API therefore cannot open a sandbox session until SSLCommerz allows the host's egress addresses (or the project is given an approved egress path). The API fails fast (12 s) with `PAYMENT_GATEWAY_ERROR`, the order stays saved and payable, and nothing is marked paid. The gateway client uses `node:https` over IPv4 and logs only the error code (never the URL, which can carry the store password).
+
+## Signing-key isolation (Better Auth JWKS)
+
+JWT private keys are encrypted with `BETTER_AUTH_SECRET`. Each environment therefore uses its own key collection (`jwks_production`, `jwks_preview`, `jwks_local`; override with `AUTH_JWKS_COLLECTION`), so environments with different secrets can share one database without ever reading each other's keys. Local development should additionally use its own `MONGODB_DB_NAME`.
