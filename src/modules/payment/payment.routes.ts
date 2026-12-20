@@ -8,7 +8,7 @@ const admin = [verifyToken, verifyAdmin];
 const buyer = [verifyToken, verifyUser];
 r.post("/payments/initiate", ...buyer, paymentCtl.initiate);
 r.get("/payments/verify/:transactionId", verifyToken, paymentCtl.verify);
-r.get("/payments/me", ...buyer, paymentCtl.mine);
+r.get(["/payments/me", "/payments/my"], ...buyer, paymentCtl.mine);
 r.get("/admin/payments", ...admin, paymentCtl.admin);
 r.post("/admin/payments/reconcile-pending", ...admin, paymentCtl.reconcilePending);
 r.post("/admin/payments/:id/reconcile-refund", ...admin, paymentCtl.reconcileRefund);

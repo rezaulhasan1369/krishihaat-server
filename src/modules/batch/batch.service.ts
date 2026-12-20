@@ -47,7 +47,9 @@ export async function listPublicBatches(q: ListQuery) {
     { $skip: (meta.page - 1) * perPage },
     { $limit: perPage },
   ]);
-  return { items: rows.map(toBatchDto), total: meta.total, page: meta.page, pageCount: meta.pageCount, perPage };
+  const items = rows.map(toBatchDto);
+  // `batches` and `totalPages` mirror the response shape named in the assignment (Challenge 3); items/pageCount are what the client reads.
+  return { items, batches: items, total: meta.total, page: meta.page, pageCount: meta.pageCount, totalPages: meta.pageCount, perPage };
 }
 
 export async function latestBatches(limit: number) {

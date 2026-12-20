@@ -1,16 +1,20 @@
 import { z } from "zod";
-import { BATCH_STATUSES, CROP_CATEGORIES } from "../../constants";
+import { BATCH_STATUSES, CROP_CATEGORIES, MAX_PER_PAGE } from "../../constants";
 import { district, imageRef, money, num, optText, pageQuery, text, wholeKg } from "../../validators/common";
 
 export const dateStr = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD.").refine((v) => !Number.isNaN(Date.parse(`${v}T00:00:00+06:00`)), "Invalid date.");
 
 export const batchListQuery = z.object({
   q: z.string().max(80).optional(),
+  /** Alias of q (the assignment names the parameter `search`). */
+  search: z.string().max(80).optional(),
+  /** Alias of perPage (the assignment names the parameter `limit`). */
+  limit: num(z.number().int().min(1).max(MAX_PER_PAGE)).optional(),
   category: z.enum(CROP_CATEGORIES).optional(),
   district: z.string().max(40).optional(),
   sort: z.enum(["price-asc", "price-desc", "date-asc", "date-desc"]).default("date-asc"),
   ...pageQuery,
-}).strict();
+}).strict().transform(({ search, limit, ...o }) => ({ ...o, q: o.q ?? search, perPage: o.perPage ?? limit }));
 
 export const latestQuery = z.object({ limit: num(z.number().int().min(1).max(24)).default(6) }).strict();
 

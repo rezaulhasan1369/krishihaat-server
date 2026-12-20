@@ -186,7 +186,8 @@ test("B31 public batch listing (paginated envelope, no auth)", async () => {
   const r = await list();
   assert.equal(r.status, 200);
   const d = r.body.data;
-  assert.deepEqual(Object.keys(d).sort(), ["items", "page", "pageCount", "perPage", "total"]);
+  assert.deepEqual(Object.keys(d).sort(), ["batches", "items", "page", "pageCount", "perPage", "total", "totalPages"]); // batches/totalPages mirror the assignment's response shape
+  assert.deepEqual(d.batches, d.items); assert.equal(d.totalPages, d.pageCount);
   assert.equal(d.perPage, 9); assert.equal(d.page, 1);
   assert.ok(d.items.length <= 9 && d.items.length > 0);
   const openDb = await Batch.countDocuments({ status: "open" });
