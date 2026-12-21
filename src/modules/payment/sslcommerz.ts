@@ -15,7 +15,7 @@ import { AppError } from "../../utils/errors";
  */
 const SANDBOX = "https://sandbox.sslcommerz.com";
 const base = () => env.sslcommerz.baseOverride ?? SANDBOX;
-const TIMEOUT_MS = 12_000; // fail fast: the sandbox is geo-fenced and unreachable from some regions (see docs/security.md)
+const TIMEOUT_MS = 12_000; // fail fast: the sandbox has been observed to time out from some hosting regions (see docs/security.md; cause unconfirmed)
 
 export const gatewayConfigured = () => env.sslcommerz.enabled;
 

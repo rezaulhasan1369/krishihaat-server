@@ -16,7 +16,7 @@
 
 ## Payment gateway reachability (SSLCommerz sandbox)
 
-`sandbox.sslcommerz.com:443` is **geo-fenced**: a multi-country TCP probe (12 vantage points) timed out everywhere outside Bangladesh, and serverless functions in `iad1`, `sin1`, `hnd1` and `bom1` all failed with a connect timeout. A Vercel-hosted API therefore cannot open a sandbox session until SSLCommerz allows the host's egress addresses (or the project is given an approved egress path). The API fails fast (12 s) with `PAYMENT_GATEWAY_ERROR`, the order stays saved and payable, and nothing is marked paid. The gateway client uses `node:https` over IPv4 and logs only the error code (never the URL, which can carry the store password).
+`sandbox.sslcommerz.com:443` has been **observed** to time out from every vantage point outside Bangladesh that was tried (a 12-country TCP probe) and from serverless functions in `iad1`, `sin1`, `hnd1` and `bom1`, while it answers normally from a laptop in Bangladesh. This pattern is consistent with source-network filtering, but **a provider geo-restriction is not confirmed**: no statement from SSLCommerz has been received, and a firewall, routing or peering fault cannot be excluded. Until the provider confirms a supported route, a Vercel-hosted API cannot open a sandbox session. The API fails fast (12 s) with `PAYMENT_GATEWAY_ERROR`, the order stays saved and payable, and nothing is marked paid. The gateway client uses `node:https` over IPv4 and logs only the error code (never the URL, which can carry the store password).
 
 ## Signing-key isolation (Better Auth JWKS)
 
