@@ -1,62 +1,101 @@
 # KrishiHaat Server
 
-Express + TypeScript REST API for **KrishiHaat**, a Farm-to-Home Harvest Pre-Order Platform (Programming Hero Assignment 10).
+REST API for **KrishiHaat**, a Farm-to-Home Harvest Pre-Order Platform for Bangladesh (Programming Hero Assignment 10). Farmer groups ("operators") publish harvest batches; buyers pre-order and pay through the **SSLCommerz Sandbox**; admins verify operators and reconcile payments.
 
-**Checkpoint A10-CP-01 - infrastructure only.** No business features are implemented.
+- **Live API:** https://krishihaat-a10-server.vercel.app (`GET /api/health`, `GET /api/health/db`)
+- **Live site (frontend):** https://krishihaat-a10.vercel.app
+- **Frontend repository:** krishihaat-client (same project, separate repo)
+
+> **Sandbox only.** Payments use the SSLCommerz *Sandbox* with test money. **Live payments are not supported** (`SSLCOMMERZ_IS_LIVE` must stay `false`). Money figures in the dashboards are sandbox test totals or seeded demo records, never real revenue.
 
 ## Stack
-Node.js, Express 5, TypeScript, Mongoose (MongoDB Atlas), deployed on Vercel (native Express detection).
+Node.js 24, Express 5, TypeScript, Mongoose 9 (MongoDB Atlas), Better Auth (email/password + Google OAuth, signed JWT bound to a live session), zod 4, deployed on Vercel.
 
-## Architecture
-```
-src/
-  app.ts          Express app, default export (Vercel entry point)
-  local.ts        Local-only listener (never used on Vercel)
-  config/         env.ts, database.ts (cached serverless connection)
-  middleware/     404 + centralized error handler
-  routes/         route registry + health routes
-  modules/        auth, user, crop, batch, order, payment, ai, analytics (placeholders)
-  types/ utils/
-```
-Each feature module will eventually own routes, controller, service, model and validation.
+## Features by role
+| Role | What the API supports |
+|---|---|
+| Visitor | Public batch search/filter/sort/pagination, batch details, crop list, health endpoints |
+| Buyer (`user`) | Register/login, **AI Harvest Assistant** (`verifyToken` + `verifyUser`; grounded on public marketplace data), create idempotent pre-orders (whole-kg quantities, server-side pricing), cancel own orders, start a sandbox payment, see own payment results and history, **download a PDF invoice** for paid orders |
+| Operator | Create/edit/cancel/delete own harvest batches (once verified; admins cannot change batches), see orders for own batches, upload images (proxied to ImgBB), revenue and batch statistics, **AI-drafted batch descriptions** (editable, never auto-published) |
+| Admin | Verify operators, manage users/roles/status, crop catalogue, read-only view of all batches, all transactions, risk-held payments, refund reconciliation, MongoDB-aggregated analytics |
+
+Server-side only: ownership checks, role checks, price/stock calculation, payment verification. The client is never trusted for amounts, status or role.
+
+## Code layout (feature modules)
+`src/modules/<feature>/` holds each feature's model, service, controller, routes and zod schema: `auth`, `user`, `crop`, `batch`, `order`, `payment`, `analytics`, `ai` (Harvest Assistant + description generator), `upload`, `invoice`. Shared plumbing lives in `src/shared`, `src/middleware`, `src/config`; `src/routes/index.ts` only composes the module routers.
+
+## Authentication and roles
+Better Auth handles email/password registration and login (Google OAuth is optional). **Every protected business route requires a valid bearer JWT** (`Authorization: Bearer <token>`, issued by `GET /api/auth/token`, 15 minutes, session-bound) through four middleware in `src/middleware/auth.ts`: `verifyToken` (401), then `verifyUser` / `verifyOperator` (verified operators only) / `verifyAdmin` (403). The Better Auth session cookie only establishes, renews (`/api/auth/token`) and ends a session; it is **never** accepted as a credential on a business route, and a malformed, forged, expired or revoked token is rejected even when a valid cookie accompanies it. The token carries the session id, so **logging out or suspending an account revokes it immediately**. Public marketplace endpoints (`/api/batches*`, `/api/crops*`, `/api/health*`) need no token; the Harvest Assistant is buyer-only and the AI description generator is verified-operator-only. Roles are `user` (buyer), `operator` (must be verified by an admin before creating batches) and `admin`. Admins manage users, crops and payments but **cannot create, edit, delete or change the status of batches**; ownership is checked on every batch, order, payment and invoice access.
+
+## PDF invoice (Optional Feature 3)
+`GET /api/orders/:id/invoice` returns a PDF built **only from stored order and payment records** (the request carries nothing but the id). Only the buyer who owns an order can download it; unknown or foreign ids are 404, and orders that are unpaid, failed or cancelled without payment get 409. Paid orders print as PAID; refund-pending and refunded orders are labelled. Sandbox and demo-data documents carry a watermark. Content: logo, invoice number, order date, buyer, farmer group, batch/crop, quantity, price per kg, subtotal, delivery, total, BDT, transaction id, payment status and mode, footer. The PDF is generated by a small built-in writer (no extra dependency, standard fonts; non-Latin text prints as "?").
+
+## AI harvest description generator (Optional Feature 2)
+`POST /api/ai/batch-description` (verified operators only; 8 requests/min) turns the operator's crop, district, harvest date/season, quality details and keywords into an **editable draft** through the same Gemini integration as the Harvest Assistant. The prompt forbids invented claims (organic, certified, farm or geographic facts), drafts that still contain them are rejected, nothing is stored and nothing is published automatically. Without `GEMINI_API_KEY` the endpoint answers `503 AI_UNAVAILABLE` and the form keeps working by hand.
+
+## Payments (SSLCommerz Sandbox)
+1. Buyer orders a batch (no stock is consumed by a pending order).
+2. `POST /api/payments/initiate` creates an `INITIATED` attempt and a gateway session.
+3. The gateway redirects the browser to `/api/payments/sslcommerz/{success,fail,cancel}` and calls the IPN. **Nothing in a redirect or IPN body is trusted**: the server re-validates with the gateway's Validation API and checks transaction id, amount and currency.
+4. Verified capture + atomic stock allocation inside a transaction. Duplicate captures, mismatches and late callbacks never corrupt a confirmed order.
+5. **Recoverable:** if the gateway cannot be reached the attempt stays `INITIATED` (never "failed"), the IPN answers `503` so the gateway retries, and `POST /api/admin/payments/reconcile-pending` (or the buyer opening the result page) re-checks it.
+6. **Risk-flagged** captures (`risk_level=1`) are recorded but **held**: no stock, no order change until an admin releases or refunds.
+7. **Refund integrity:** `pending` = refund required; `recorded` = an admin typed a reference (*not* gateway evidence); `refunded` = only after the gateway's own refund query confirms it. The app never initiates refunds or moves money.
 
 ## Local development
 ```
-npm install
-cp .env.example .env     # fill MONGODB_URI
-npm run dev              # http://localhost:5000
+npm ci
+cp .env.example .env            # fill the NAMES listed below; never commit .env
+npm run dev                     # http://localhost:5000
+SEED_CONFIRM=krishihaat_a10 npm run seed   # idempotent demo data (isDemo, synthetic payments)
 npm run typecheck && npm run lint && npm run build
+npm test                        # real-MongoDB suites; creates and removes tagged throw-away records
 ```
+`npm test` talks to the configured database and removes only its own tagged `@cp03-test.invalid` records. Run **one** test process at a time. A local mock gateway/AI/image host (`scripts/dev-mocks.ts`) exists for offline demos; mock results are always labelled "mock".
 
-## Environment variables
+Credential audit: `npx tsx scripts/credential-audit.ts history` and `... tree <dir>` (findings never print values).
+
+## Environment variables (names only)
 | Name | Purpose |
 |---|---|
-| NODE_ENV | development / production |
-| PORT | Local port (default 5000) |
-| MONGODB_URI | Atlas connection string (secret) |
-| MONGODB_DB_NAME | `krishihaat_a10` |
-| CLIENT_URL | Comma-separated allowed browser origins |
+| `NODE_ENV`, `PORT` | runtime mode / local port |
+| `MONGODB_URI`, `MONGODB_DB_NAME` | Atlas connection (secret) / database name (`krishihaat_a10`) |
+| `CLIENT_URL` | comma-separated allowed browser origins (no wildcard) |
+| `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL` | auth signing secret (secret) / the **frontend** origin (same-origin proxy) |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Google OAuth (optional; email/password works without) |
+| `API_PUBLIC_URL`, `PAYMENT_RETURN_URL` | public API base used for gateway callbacks / where the browser lands afterwards |
+| `SSLCOMMERZ_STORE_ID`, `SSLCOMMERZ_STORE_PASSWORD`, `SSLCOMMERZ_IS_LIVE=false` | SSLCommerz **sandbox** |
+| `GEMINI_API_KEY`, `GEMINI_MODEL` | Harvest Assistant and AI description generator (free tier) |
+| `IMGBB_API_KEY` | image uploads (server-side only) |
+| `RATE_LIMIT_*` (incl. `RATE_LIMIT_AI_MAX`), `SEED_*` | optional tuning |
+| `EVALUATOR_*` | only for `scripts/create-evaluator-accounts.ts` (account emails, passwords, `EVALUATOR_CONFIRM`) |
 
-Reserved for later: BetterAuth, Google OAuth, JWT, SSLCommerz sandbox, Gemini, ImgBB (not required now).
+Values are never stored in the repository. `.env*` (except `.env.example`) is git-ignored.
 
-## Endpoints
-| Route | Result |
-|---|---|
-| GET / | API name and version |
-| GET /api/health | 200 when the API is up |
-| GET /api/health/db | 200 after a real MongoDB ping, otherwise 503 (no internals exposed) |
+## API overview
+Responses use `{ success, message, data? }`. See [docs/api.md](docs/api.md), [docs/database.md](docs/database.md), [docs/security.md](docs/security.md).
 
-All responses: `{ success, message, data? }`. Unknown routes return JSON 404.
+`/api/auth/*` (Better Auth) · `/api/users/me` · `/api/crops` · `/api/batches` · `/api/orders` (incl. `/:id/invoice`) · `/api/payments/*` · `/api/assistant/chat` · `/api/ai/batch-description` · `/api/uploads` · `/api/dashboard/{user,operator,admin}` · `/api/admin/*` · `/api/health`, `/api/health/db`.
 
-## MongoDB connection strategy
-One cached Mongoose connection promise per runtime instance; reused across requests, cleared on failure so the next request retries; 5 s server-selection timeout; URI never logged. A database outage yields 503 on the DB health route only and does not crash the API. See [docs/database.md](docs/database.md) for the intended five-collection design.
+## Security summary
+Cookie sessions are CSRF-guarded by an Origin allow-list (an `Authorization` header cannot bypass it); explicit CORS allow-list; strict zod validation with unknown keys rejected; NoSQL-injection-safe queries; rate limiting; secrets only in environment variables.
 
-## CORS
-Explicit allow-list from `CLIENT_URL`; credentials enabled; no wildcard. Unapproved browser origins receive no CORS headers.
+## Evaluator access
+The rubric asks for evaluator logins. **No password is stored in this repository.** The submission record (outside source control) lists the Admin, Verified Operator and Buyer credentials, which are created for the evaluation only:
 
-## Deployment (Vercel)
-Vercel detects `src/app.ts` and its default-exported Express app; no `vercel.json` is needed. Set `MONGODB_URI`, `MONGODB_DB_NAME`, `CLIENT_URL`, `NODE_ENV=production` in the Vercel project, deploy from `main`.
+```
+EVALUATOR_CONFIRM=<db name> EVALUATOR_ADMIN_PASSWORD=... EVALUATOR_OPERATOR_PASSWORD=... EVALUATOR_BUYER_PASSWORD=...   npx tsx scripts/create-evaluator-accounts.ts --apply     # omit --apply for a dry-run, use --check to list what exists
+```
+The script is idempotent and non-destructive (existing accounts are never changed), reads passwords from the environment and never prints them. Accounts are ordinary accounts: there is no authentication bypass, and email/password sign-in works without Google.
 
-## URLs
-- Production API: https://krishihaat-a10-server.vercel.app
+> **Evaluator accounts (created on the live site):** `evaluator.admin@krishihaat.example` (Admin), `evaluator.operator@krishihaat.example` (verified Operator), `evaluator.buyer@krishihaat.example` (Buyer). Passwords: provided in the submission form; they are intentionally not written here.
 
+## Known limits
+Serverless in-memory rate limiter is per instance; no email verification/password reset; sandbox payments only; Gemini/ImgBB free-tier quotas apply.
+
+**SSLCommerz sandbox reachability.** `sandbox.sslcommerz.com` only accepts connections from Bangladesh; from Vercel (any region) the connection times out, so the API answers `502 PAYMENT_GATEWAY_ERROR`, keeps the order saved and payable, and never marks anything paid. Ask SSLCommerz to allow the host's egress, or run the gateway calls from an allowed network. Local development (inside Bangladesh) and the automated gateway double are unaffected.
+
+**Signing keys.** JWT private keys are encrypted with `BETTER_AUTH_SECRET`; each environment uses its own key collection (`jwks_production`, `jwks_preview`, `jwks_local`; override `AUTH_JWKS_COLLECTION`) so environments with different secrets can share a database. Prefer a separate local database or replica set for `npm test`.
+
+## Database field reconciliation (R1)
+`npx tsx scripts/migrate-r1.ts` (dry run) → `MIGRATE_CONFIRM=<db name> npx tsx scripts/migrate-r1.ts --apply`. It only adds missing assignment-named fields and snapshots to existing documents, never renames or deletes a legacy field, is safe to run repeatedly, and `--revert` removes only the fields it added. `scripts/db-integrity.ts` (read-only) checks the result (D21–D25). The seed script runs the same reconciliation. See `docs/api.md` → *Field reference*.
