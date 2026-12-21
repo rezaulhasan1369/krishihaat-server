@@ -6,6 +6,7 @@ import { dhakaDayKey, oid, pageOf, round2 } from "../../utils/helpers";
 import { inTx } from "../../utils/tx";
 import { batchById } from "../batch/batch.service";
 import { toOrderDto } from "../../shared/dto";
+import { PAYMENT_MAX_BDT, PAYMENT_MIN_BDT, paymentLimitMessage } from "../../constants";
 
 const MAX_OPEN_PENDING_PER_BATCH = 5;
 
@@ -40,6 +41,7 @@ export async function createOrder(buyer: AuthUser, input: { batchId: string; qua
       const touched = await Batch.updateOne({ _id: batch._id, status: "open" }, { $currentDate: { updatedAt: true } }, { session });
       if (!touched.matchedCount) throw unavailable("it is no longer open");
       const amount = round2(input.quantityKg * batch.pricePerKg + batch.deliveryCharge);
+      if (amount < PAYMENT_MIN_BDT || amount > PAYMENT_MAX_BDT) throw fail(paymentLimitMessage(amount));
       // Snapshots: copied from the batch (which holds the crop/operator snapshots); older batches fall back to the live crop record.
       const cropName = batch.cropName ?? (await Crop.findById(batch.cropId, { name: 1 }, { session }).lean())?.name;
       const [doc] = await Order.create([{

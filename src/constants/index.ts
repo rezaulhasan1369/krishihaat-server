@@ -34,6 +34,10 @@ export const REFUND_STATUSES = ["none", "pending", "recorded", "refunded"] as co
 export const REFUND_EVIDENCE = ["none", "manual", "gateway"] as const;
 
 export const CURRENCY = "BDT";
+/** SSLCOMMERZ documents the accepted transaction amount as 10.00 – 500000.00 BDT (developer.sslcommerz.com/doc/v4). Outside it the gateway cannot take a payment. */
+export const PAYMENT_MIN_BDT = 10;
+export const PAYMENT_MAX_BDT = 500000;
+export const paymentLimitMessage = (amount: number) => `The order total must be between ৳${PAYMENT_MIN_BDT} and ৳${PAYMENT_MAX_BDT.toLocaleString("en-US")} (the payment gateway's transaction limits); this order would be ৳${amount}.`;
 export const MAX_PER_PAGE = 50;
 export const DEFAULT_PER_PAGE = 9;
 

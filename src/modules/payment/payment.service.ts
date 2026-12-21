@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- id->document lookup maps over heterogeneous lean results */
 import crypto from "node:crypto";
 import mongoose from "mongoose";
-import { CURRENCY, DEMO_REVENUE, VERIFIED_REVENUE, type GatewayStatus } from "../../constants";
+import { CURRENCY, DEMO_REVENUE, PAYMENT_MAX_BDT, PAYMENT_MIN_BDT, paymentLimitMessage, VERIFIED_REVENUE, type GatewayStatus } from "../../constants";
 import { Batch, Order, Payment, User, type PaymentDoc } from "../../models";
 import type { AuthUser } from "../../middleware/auth";
 import { AppError, conflict, invalidState, notFound } from "../../utils/errors";
@@ -28,6 +28,7 @@ export async function createPaymentRecord(buyerId: string, orderId: string, meth
   const o = await Order.findById(oid(orderId, "Order")).lean();
   if (!o || String(o.buyerId) !== buyerId) throw notFound("Order");
   if (!(o.status === "pending" || o.status === "failed") || o.paymentState !== "unpaid") throw invalidState("Only unpaid orders awaiting payment can be paid.");
+  if (o.amount < PAYMENT_MIN_BDT || o.amount > PAYMENT_MAX_BDT) throw invalidState(paymentLimitMessage(o.amount));
   const open = await Payment.countDocuments({ orderId: o._id, gatewayStatus: "INITIATED" });
   if (open >= MAX_OPEN_ATTEMPTS) throw conflict("Too many unfinished payment attempts for this order. Please wait a few minutes and try again.");
   const tranId = newTransactionId();

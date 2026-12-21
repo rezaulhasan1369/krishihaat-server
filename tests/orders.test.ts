@@ -214,3 +214,13 @@ test("B45 duplicate transaction, duplicate callback, amount and concurrency prot
   assert.equal((await Payment.findById(paid.p._id).lean())!.refundStatus, "pending");
   assert.equal((await Order.findById(unpaid.body.data.id).lean())!.status, "cancelled");
 });
+
+test("R4-01 gateway amount limits: an order total outside ৳10 – ৳500,000 is rejected at order time with a clear message", async () => {
+  const cheap = await mkBatch({ pricePerKg: 1, deliveryCharge: 0, totalKg: 100, minOrderKg: 2 });
+  const low = await place(buyer, cheap.id, { quantityKg: 5 }); // 5 x 1 + 0 = 5 BDT  (< 10)
+  assert.equal(low.status, 400, JSON.stringify(low.body));
+  assert.match(JSON.stringify(low.body), /between ৳10 and ৳500,000/);
+  const edge = await place(buyer, cheap.id, { quantityKg: 10 }); // exactly 10.00 BDT is accepted
+  assert.equal(edge.status, 201, JSON.stringify(edge.body));
+  assert.equal(await Order.countDocuments({ buyerId: new mongoose.Types.ObjectId(buyer.id), batchId: new mongoose.Types.ObjectId(cheap.id) }), 1, "the rejected order must not exist");
+});
