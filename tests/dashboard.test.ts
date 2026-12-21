@@ -40,7 +40,7 @@ test("B46 buyer dashboard calculations reconcile with the records", async () => 
   const s = r.body.data.stats;
   const orders = await Order.find({ buyerId: buyer.id }).lean(), pays = await Payment.find({ buyerId: buyer.id }).lean();
   assert.equal(s.totalOrders, orders.length);
-  assert.equal(s.activeOrders, orders.filter((o) => ["pending", "confirmed", "dispatched"].includes(o.status)).length);
+  assert.equal(s.activeOrders, orders.filter((o) => ["confirmed", "dispatched"].includes(o.status)).length);
   assert.equal(s.totalKg, money(orders.filter((o) => o.paymentState === "paid" && ["confirmed", "dispatched", "delivered"].includes(o.status)).reduce((a, o) => a + o.quantityKg, 0)));
   assert.equal(s.totalSpent, money(pays.filter((p) => p.gatewayStatus === "VALID" && p.refundStatus === "none").reduce((a, p) => a + p.amount, 0)));
   // concrete expectation from the scenario: only the 5 kg order on the (still live) second batch is valid spend

@@ -11,8 +11,9 @@ import { listMyPayments } from "../payment/payment.service";
  *    (SSLCommerz sandbox/live captures only). Seeded demonstration rows are reported separately as demoRevenue and never counted as verified.
  *    FAILED, CANCELLED, INITIATED, duplicate/unallocated captures and refund pending/refunded payments are excluded.
  *  - Kilograms bought/sold = SUM(orders.quantityKg) where paymentState = paid (status confirmed/dispatched/delivered).
- *  - Active order = status pending | confirmed | dispatched.
+ *  - Active order = status confirmed | dispatched (original specification: "Active Orders (confirmed + dispatched)"; pending orders are NOT active).
  */
+export const ACTIVE_ORDER_STATUSES = ["confirmed", "dispatched"] as const;
 const REVENUE = VERIFIED_REVENUE;
 const SOLD = { paymentState: "paid", status: { $in: ["confirmed", "dispatched", "delivered"] } } as const;
 const sum = async (model: typeof Order | typeof Payment, match: Record<string, unknown>, field: string) => {
@@ -24,7 +25,7 @@ export async function buyerDashboard(buyerId: string) {
   const buyer = oid(buyerId);
   const [totalOrders, activeOrders, totalKg, totalSpent, recentOrders, recentPayments, demoSpent] = await Promise.all([
     Order.countDocuments({ buyerId: buyer }),
-    Order.countDocuments({ buyerId: buyer, status: { $in: ["pending", "confirmed", "dispatched"] } }),
+    Order.countDocuments({ buyerId: buyer, status: { $in: [...ACTIVE_ORDER_STATUSES] } }),
     sum(Order, { buyerId: buyer, ...SOLD }, "quantityKg"),
     sum(Payment, { buyerId: buyer, ...REVENUE }, "amount"),
     listMyOrders(buyerId, { page: 1, perPage: 5 }),
