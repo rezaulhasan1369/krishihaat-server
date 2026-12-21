@@ -47,6 +47,10 @@ async function marketplaceContext(message: string) {
   return [...seen.values()].filter((b) => b.displayStatus === "open").slice(0, 8);
 }
 
+/** Harvest dates are calendar days in Bangladesh: always render them in Asia/Dhaka (never the server's UTC day), e.g. "21 Dec 2026". */
+const DHAKA_DAY = new Intl.DateTimeFormat("en-GB", { day: "2-digit", month: "short", year: "numeric", timeZone: "Asia/Dhaka" });
+export const dhakaDate = (d: Date | string) => DHAKA_DAY.format(new Date(d));
+
 const callGemini = (contents: unknown[]) =>
   generateText({ system: SYSTEM, contents, maxOutputTokens: 400, temperature: 0.3, maxChars: MAX_REPLY, unavailableMessage: "The AI assistant is not configured on this server." });
 
@@ -54,7 +58,7 @@ export async function chat(message: string, history: ChatTurn[] = []) {
   const msg = clean(message).slice(0, MAX_INPUT);
   if (!msg) throw new AppError("VALIDATION_ERROR", "Please type a question.");
   const matches = await marketplaceContext(msg);
-  const verified = matches.map((b) => ({ id: b.id, title: b.title, cropName: b.cropName, category: b.category, district: b.district, pricePerKg: b.pricePerKg, minOrderKg: b.minOrderKg, availableKg: b.availableKg, harvestDate: b.harvestDate, farm: b.farmName, operatorVerified: b.operatorVerified }));
+  const verified = matches.map((b) => ({ id: b.id, title: b.title, cropName: b.cropName, category: b.category, district: b.district, pricePerKg: b.pricePerKg, minOrderKg: b.minOrderKg, availableKg: b.availableKg, harvestDate: b.harvestDate ? dhakaDate(b.harvestDate) : null, farm: b.farmName, operatorVerified: b.operatorVerified }));
   const grounding = `<verified_marketplace_data>\n${JSON.stringify(verified)}\n</verified_marketplace_data>`;
   const turns = history.slice(-MAX_HISTORY).map((h) => ({ role: h.role === "assistant" ? "model" : "user", parts: [{ text: clean(h.text).slice(0, MAX_INPUT) }] }));
   const contents = [...turns, { role: "user", parts: [{ text: `${grounding}\n<user_message>${msg}</user_message>` }] }];

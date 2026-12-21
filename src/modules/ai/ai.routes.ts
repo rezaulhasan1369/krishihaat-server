@@ -1,10 +1,11 @@
 import { Router } from "express";
-import { verifyToken, optionalToken, verifyOperator } from "../../middleware/auth";
+import { verifyToken, verifyUser, verifyOperator } from "../../middleware/auth";
 import { assistantCtl } from "./ai.controller";
 
 const r = Router();
-// Public: the Harvest Assistant only ever sees public marketplace data. A bearer token is optional.
-r.post("/assistant/chat", optionalToken, assistantCtl.chat);
+// Buyers only (Challenge 2): verifyToken -> 401 without a valid session token, verifyUser -> 403 for operators and admins.
+// The assistant still only ever sees public marketplace data.
+r.post("/assistant/chat", verifyToken, verifyUser, assistantCtl.chat);
 // Operators only (admins are deliberately excluded). Mounted under /api/ai so the dedicated AI rate limiter applies.
 r.post("/ai/batch-description", verifyToken, verifyOperator, assistantCtl.describeBatch);
 export default r;

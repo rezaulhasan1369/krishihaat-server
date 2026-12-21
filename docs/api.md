@@ -45,7 +45,7 @@ Authentication (Challenge 2): every protected business endpoint requires `Author
 | GET | /api/admin/payments | admin | `status, q, page` + `validRevenue` |
 | POST | /api/admin/payments/reconcile-pending; /:id/reconcile-refund; /:id/risk-decision | admin | recover INITIATED attempts, confirm refunds, release or refund held payments |
 | GET | /api/payments/:id | buyer owner / operator owner / admin | others get 404 |
-| POST | /api/assistant/chat | public (optional auth) | Harvest Assistant (Gemini), grounded on live database facts |
+| POST | /api/assistant/chat | buyer (`verifyToken` + `verifyUser`; 401 anonymous, 403 operator/admin) | Harvest Assistant (Gemini), grounded on live database facts |
 | POST | /api/ai/batch-description | verified operator only | `{cropId, district, harvestDate or season, quality, keywords?}` returns `{description, model}`; a draft only, nothing is stored; 8 requests/min per caller; 503 `AI_UNAVAILABLE` when Gemini is not configured |
 | POST | /api/uploads/image | signed-in | image proxied to ImgBB (the key stays on the server) |
 | GET | /api/dashboard/user | buyer | stats + recent orders/payments |

@@ -14,6 +14,6 @@ After regression testing and approval, deploy the reviewed server source to the 
 
 If recovery fails, restore the previous deployment and investigate configuration. Do not delete business records, clear sessions indiscriminately, or disable encryption.
 
-## Public Harvest Assistant
+## Harvest Assistant (buyer-only)
 
-The assistant reads public marketplace listings only. It accepts anonymous requests; an invalid optional bearer is treated as anonymous. The operator description generator retains verified-operator authorization. Anonymous assistant calls have a dedicated per-IP AI limit, independent of cookie and Authorization header values. Limits are per runtime instance on serverless deployments, so they are a best-effort brake, not a global spend cap.
+The assistant reads public marketplace listings only. It requires `verifyToken` + `verifyUser` (Challenge 2): anonymous callers get 401 and operators/admins 403; the AI Assistant page itself stays reachable from the navbar and shows a login prompt to visitors. The operator description generator retains verified-operator authorization. The assistant has a dedicated per-IP AI limit, independent of cookie and Authorization header values. Harvest dates in the model context are formatted in Asia/Dhaka. Limits are per runtime instance on serverless deployments, so they are a best-effort brake, not a global spend cap.

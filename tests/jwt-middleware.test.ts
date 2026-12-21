@@ -111,15 +111,13 @@ test("C2-05 operator verification is enforced (unverified operator: 403 OPERATOR
   assert.equal((await op2.agent.post("/api/ai/batch-description").set("Origin", ORIGIN).send({})).status, 403);
 });
 
-test("C2-06 the public Harvest Assistant needs no token (public data only); operator AI stays verified-operator-only", async () => {
+test("C2-06 buyer AI endpoint is verifyToken + verifyUser (401 / 403); operator AI stays verified-operator-only", async () => {
   const msg = { message: "Do you have tomato harvests?" };
-  // public: anonymous, cookie-only and any-role callers are all answered (it only ever sees public marketplace data)
-  for (const [label, r] of [["anonymous", await call("post", "/api/assistant/chat").send(msg)], ["cookie-only", await call("post", "/api/assistant/chat").set("Cookie", cookieOf(buyer)).send(msg)], ["buyer", await buyer.agent.post("/api/assistant/chat").set("Origin", ORIGIN).send(msg)], ["operator", await op.agent.post("/api/assistant/chat").set("Origin", ORIGIN).send(msg)]] as const) {
-    assert.equal(r.status, 200, `${label}: ${JSON.stringify(r.body).slice(0, 150)}`);
-  }
-  // the assistant stays bounded for anonymous callers too
-  assert.equal((await call("post", "/api/assistant/chat").send({ message: "x".repeat(501) })).status, 400);
-  assert.equal((await call("post", "/api/assistant/chat").send({})).status, 400);
+  const expected = [["anonymous", await call("post", "/api/assistant/chat").send(msg), 401], ["cookie-only", await call("post", "/api/assistant/chat").set("Cookie", cookieOf(buyer)).send(msg), 401], ["operator", await op.agent.post("/api/assistant/chat").set("Origin", ORIGIN).send(msg), 403], ["admin", await admin.agent.post("/api/assistant/chat").set("Origin", ORIGIN).send(msg), 403], ["buyer", await buyer.agent.post("/api/assistant/chat").set("Origin", ORIGIN).send(msg), 200]] as const;
+  for (const [label, r, status] of expected) assert.equal(r.status, status, `${label}: ${JSON.stringify(r.body).slice(0, 150)}`);
+  // an authorised buyer is still bounded by validation
+  assert.equal((await buyer.agent.post("/api/assistant/chat").set("Origin", ORIGIN).send({ message: "x".repeat(501) })).status, 400);
+  assert.equal((await buyer.agent.post("/api/assistant/chat").set("Origin", ORIGIN).send({})).status, 400);
   unauth(await call("post", "/api/ai/batch-description").send({ cropId }), "anonymous generator");
   assert.equal((await buyer.agent.post("/api/ai/batch-description").set("Origin", ORIGIN).send({ cropId })).status, 403, "buyer cannot use the operator generator");
   assert.equal((await admin.agent.post("/api/ai/batch-description").set("Origin", ORIGIN).send({ cropId })).status, 403, "admin cannot use the operator generator");

@@ -14,8 +14,8 @@ Node.js 24, Express 5, TypeScript, Mongoose 9 (MongoDB Atlas), Better Auth (emai
 ## Features by role
 | Role | What the API supports |
 |---|---|
-| Visitor | Public batch search/filter/sort/pagination, batch details, crop list, AI harvest assistant (grounded on the live database), health endpoints |
-| Buyer (`user`) | Register/login, create idempotent pre-orders (whole-kg quantities, server-side pricing), cancel own orders, start a sandbox payment, see own payment results and history, **download a PDF invoice** for paid orders |
+| Visitor | Public batch search/filter/sort/pagination, batch details, crop list, health endpoints |
+| Buyer (`user`) | Register/login, **AI Harvest Assistant** (`verifyToken` + `verifyUser`; grounded on public marketplace data), create idempotent pre-orders (whole-kg quantities, server-side pricing), cancel own orders, start a sandbox payment, see own payment results and history, **download a PDF invoice** for paid orders |
 | Operator | Create/edit/cancel/delete own harvest batches (once verified; admins cannot change batches), see orders for own batches, upload images (proxied to ImgBB), revenue and batch statistics, **AI-drafted batch descriptions** (editable, never auto-published) |
 | Admin | Verify operators, manage users/roles/status, crop catalogue, read-only view of all batches, all transactions, risk-held payments, refund reconciliation, MongoDB-aggregated analytics |
 
