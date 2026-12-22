@@ -195,9 +195,9 @@ test("B31 public batch listing (paginated envelope, no auth)", async () => {
   const it = d.items[0];
   for (const k of ["id", "title", "cropName", "category", "district", "harvestDate", "totalKg", "soldKg", "pricePerKg", "minOrderKg", "deliveryCharge", "status", "farmName", "operatorName", "operatorVerified", "image"]) assert.ok(k in it, `missing ${k}`);
   assert.ok(!JSON.stringify(d).includes("password"));
-  // orderable lots rank before sold-out / closed lots
-  const flags = d.items.map((x: { displayStatus: string }) => x.displayStatus === "open" ? 0 : 1);
-  assert.deepEqual(flags, [...flags].sort());
+  // default listing = the explicit default sort (Harvest Date: Soonest), applied exactly
+  const ts0 = d.items.map((x: { harvestDate: string }) => +new Date(x.harvestDate));
+  assert.deepEqual(ts0, [...ts0].sort((a, b) => a - b));
 });
 
 test("B32 latest harvest retrieval", async () => {
@@ -236,22 +236,48 @@ test("B34 server-side category and district filtering", async () => {
   assert.equal((await list("?district=Nowhere")).body.data.total, 0);
 });
 
-test("B35 server-side sorting is correct and deterministic", async () => {
+test("B35 server-side sorting is exact over the WHOLE result set and deterministic (R9)", async () => {
   type It = { displayStatus: string; pricePerKg: number; harvestDate: string; id: string };
-  const asc: It[] = (await list("?sort=price-asc&perPage=50")).body.data.items, desc: It[] = (await list("?sort=price-desc&perPage=50")).body.data.items;
-  const orderable = <T extends { displayStatus: string }>(xs: T[]) => xs.filter((x) => x.displayStatus === "open");
-  const p = (xs: { pricePerKg: number }[]) => xs.map((x) => x.pricePerKg);
-  assert.deepEqual(p(orderable(asc)), [...p(orderable(asc))].sort((a, b) => a - b));
-  assert.deepEqual(p(orderable(desc)), [...p(orderable(desc))].sort((a, b) => b - a));
-  // R8: price sorts must be monotonic over the WHOLE list, sold-out / harvest-closed lots included
-  assert.deepEqual(p(asc), [...p(asc)].sort((a, b) => a - b), "price-asc monotonic over all open batches");
-  assert.deepEqual(p(desc), [...p(desc)].sort((a, b) => b - a), "price-desc monotonic over all open batches");
-  assert.ok(asc.some((x) => x.displayStatus !== "open"), "fixture includes non-orderable lots so the check is meaningful");
-  const d: It[] = (await list("?sort=date-asc&perPage=50")).body.data.items;
-  const ts = orderable(d).map((x) => +new Date(x.harvestDate));
-  assert.deepEqual(ts, [...ts].sort((a, b) => a - b));
-  assert.deepEqual((await list("?sort=price-asc&perPage=50")).body.data.items.map((x: { id: string }) => x.id), asc.map((x: { id: string }) => x.id), "stable across calls");
+  const all = async (qs: string): Promise<It[]> => { const out: It[] = []; for (let p = 1; ; p++) { const r = (await list(`?${qs}&perPage=7&page=${p}`)).body.data; out.push(...r.items); if (p >= r.pageCount) return out; } };
+  const price = (xs: It[]) => xs.map((x) => x.pricePerKg), day = (xs: It[]) => xs.map((x) => +new Date(x.harvestDate));
+  const asc = await all("sort=price-asc"), desc = await all("sort=price-desc"), soon = await all("sort=date-asc"), late = await all("sort=date-desc");
+  assert.ok(asc.some((x) => x.displayStatus !== "open"), "fixture contains sold-out / closed lots, so the check covers them");
+  assert.ok(new Set(price(asc)).size < asc.length, "fixture has equal price values (tie-break is exercised)");
+  assert.deepEqual(price(asc), [...price(asc)].sort((a, b) => a - b), "price-asc monotonic over every open batch");
+  assert.deepEqual(price(desc), [...price(desc)].sort((a, b) => b - a), "price-desc monotonic over every open batch");
+  assert.deepEqual(day(soon), [...day(soon)].sort((a, b) => a - b), "Harvest Date: Soonest monotonic over every open batch");
+  assert.deepEqual(day(late), [...day(late)].sort((a, b) => b - a));
+  for (const set of [asc, desc, soon, late]) assert.equal(new Set(set.map((x) => x.id)).size, set.length, "no duplicates across pages");
+  assert.equal(asc.length, await Batch.countDocuments({ status: "open" }), "all open batches are returned (operators active)");
+  // an explicit sort is never overridden by availability: a sold-out / closed lot sits where its price puts it, and keeps its badge
+  const lowSold = asc.findIndex((x) => x.displayStatus !== "open"), firstOpen = asc.findIndex((x) => x.displayStatus === "open");
+  assert.ok(lowSold >= 0 && firstOpen >= 0);
+  for (const x of asc.filter((y) => y.displayStatus !== "open")) assert.ok(["sold_out", "harvest_closed"].includes(x.displayStatus));
+  // different page sizes give the same global order (page boundaries do not reorder)
+  const idsBy = async (qs: string, per: number) => { const out: string[] = []; for (let p = 1; ; p++) { const r = (await list(`?${qs}&perPage=${per}&page=${p}`)).body.data; out.push(...r.items.map((x: It) => x.id)); if (p >= r.pageCount) return out; } };
+  assert.deepEqual(await idsBy("sort=price-asc", 3), await idsBy("sort=price-asc", 9), "same order for page size 3 and 9");
+  assert.deepEqual(await idsBy("sort=price-asc", 9), asc.map((x) => x.id));
+  assert.deepEqual((await list("?sort=price-asc&perPage=50")).body.data.items.map((x: It) => x.id), (await list("?sort=price-asc&perPage=50")).body.data.items.map((x: It) => x.id), "stable across calls");
   assert.equal((await list("?sort=random")).status, 400);
+});
+
+test("B35b combined search + category + district + sort + pagination stays exact (R9)", async () => {
+  type It = { pricePerKg: number; category: string; district: string; id: string; harvestDate: string };
+  const cat = "Fruit", whole = (await list(`?category=${cat}&sort=price-desc&perPage=50`)).body.data.items as It[];
+  assert.ok(whole.length >= 3 && whole.every((x) => x.category === cat));
+  const dist = whole[0].district;
+  for (const sort of ["price-asc", "price-desc", "date-asc"]) {
+    const first = (await list(`?category=${cat}&district=${dist}&sort=${sort}&perPage=2&page=1`)).body.data;
+    const items: It[] = [];
+    for (let p = 1; p <= first.pageCount; p++) items.push(...(await list(`?category=${cat}&district=${dist}&sort=${sort}&perPage=2&page=${p}`)).body.data.items);
+    assert.equal(items.length, first.total); assert.ok(items.every((x) => x.category === cat && x.district === dist));
+    const key = sort === "date-asc" ? items.map((x) => +new Date(x.harvestDate)) : items.map((x) => x.pricePerKg);
+    assert.deepEqual(key, [...key].sort((a, b) => (sort === "price-desc" ? b - a : a - b)), `${sort} exact within the filtered set`);
+  }
+  const s = (await list(`?search=${encodeURIComponent("mango")}&category=Fruit&sort=price-asc&perPage=50`)).body.data.items as It[];
+  assert.deepEqual(s.map((x) => x.pricePerKg), [...s.map((x) => x.pricePerKg)].sort((a, b) => a - b), "search + category + sort");
+  const last = (await list("?sort=price-asc&perPage=9&page=9999")).body.data; assert.equal(last.page, last.pageCount, "page past the end clamps to the last page");
+  assert.equal((await list("?sort=price-asc&perPage=9&page=1")).body.data.items.length, Math.min(9, last.total));
 });
 
 test("B36 server-side pagination: disjoint pages whose union equals the total", async () => {
