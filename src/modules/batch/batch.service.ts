@@ -20,7 +20,8 @@ export interface ListQuery { q?: string; category?: string; district?: string; s
 /**
  * Public marketplace listing - executed entirely in MongoDB:
  *  - only status "open" batches of active operators are listed
- *  - batches that can still be ordered (stock left AND harvest day not past) rank first, then sold-out/closed lots
+ *  - price sorts are strictly monotonic over the whole result set (sold-out lots keep their price position and show a Sold Out badge)
+ *  - date sorts rank orderable lots (stock left AND harvest day not past) ahead of sold-out/closed lots, so "Soonest" means the soonest UPCOMING harvest
  *  - search is a case-insensitive, regex-escaped match on title, crop, district and farm name
  *  - deterministic ordering (rank, requested key, _id) so pages never overlap or skip
  */
@@ -37,12 +38,13 @@ export async function listPublicBatches(q: ListQuery) {
   }
   const sortKey: Record<string, 1 | -1> =
     q.sort === "price-asc" ? { pricePerKg: 1 } : q.sort === "price-desc" ? { pricePerKg: -1 } : q.sort === "date-desc" ? { harvestDate: -1 } : { harvestDate: 1 };
+  const priceSort = q.sort === "price-asc" || q.sort === "price-desc";
   const head: PipelineStage[] = [{ $match: base }, ...batchLookup, { $match: { $and: post } }];
   const [{ n } = { n: 0 }] = await Batch.aggregate<{ n: number }>([...head, { $count: "n" }]);
   const meta = pageOf(q.page, perPage, n);
   const rows = await Batch.aggregate([
     ...head,
-    { $addFields: { rank: { $cond: [{ $and: [{ $lt: ["$soldKg", "$totalKg"] }, { $gte: ["$harvestDate", today] }] }, 0, 1] } } },
+    { $addFields: { rank: priceSort ? 0 : { $cond: [{ $and: [{ $lt: ["$soldKg", "$totalKg"] }, { $gte: ["$harvestDate", today] }] }, 0, 1] } } },
     { $sort: { rank: 1, ...sortKey, _id: 1 } },
     { $skip: (meta.page - 1) * perPage },
     { $limit: perPage },
