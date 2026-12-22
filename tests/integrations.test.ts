@@ -197,7 +197,7 @@ test("H07 fail/cancel callbacks are verified with the gateway, leave the order p
   assert.equal((await Order.findById(o.orderId).lean())!.paymentState, "unpaid");
   assert.equal((await Order.findById(o.orderId).lean())!.status, "failed", "R10: a verified cancel marks the order failed (assignment), never confirmed");
   // a failed, unpaid order is still payable: a fresh attempt is accepted after the cancel
-  assert.equal((await initiate(buyer, o.orderId)).status, 200, "cancelled/failed orders can be retried");
+  assert.equal((await initiate(buyer, o.orderId)).status, 201, "cancelled/failed orders can be retried");
   // out-of-order: the gateway later reports the FIRST attempt as valid -> recorded, allocated, stock consumed once
   await cb("success", { tran_id: t1, val_id: gwValid(t1, o.amount) });
   assert.equal((await Payment.findOne({ transactionId: t1 }).lean())!.gatewayStatus, "VALID");

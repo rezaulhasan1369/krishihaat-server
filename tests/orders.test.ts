@@ -105,7 +105,7 @@ test("B43 operator batch-order ownership enforcement", async () => {
   assert.equal(mine.status, 200); assert.equal(mine.body.data.items.length, 1); assert.equal(mine.body.data.items[0].buyerId, buyer.id);
   assert.equal((await op2.agent.get(`/api/batches/${b.id}/orders`)).status, 403);
   assert.equal((await buyer.agent.get(`/api/batches/${b.id}/orders`)).status, 403);
-  assert.equal((await admin.agent.get(`/api/batches/${b.id}/orders`)).status, 200);
+  assert.equal((await admin.agent.get(`/api/batches/${b.id}/orders`)).status, 403, "R10 G-10: no admin access to batch order lists");
   assert.equal((await request(app).get(`/api/batches/${b.id}/orders`)).status, 401);
 });
 

@@ -84,9 +84,9 @@ test("C2-04 wrong role -> 403 (and the right role passes authentication)", async
       assert.equal(r.body.error.code, "FORBIDDEN", `${m} ${u}`);
     }
   }
-  // a batch's order list is readable by its operator or (read-only) an administrator, never by a buyer
+  // a batch order list is readable only by its owning operator (admins and buyers are refused)
   assert.equal((await buyer.agent.get(`/api/batches/${batchId}/orders`).set("Origin", ORIGIN)).status, 403);
-  assert.equal((await admin.agent.get(`/api/batches/${batchId}/orders`).set("Origin", ORIGIN)).status, 200);
+  assert.equal((await admin.agent.get(`/api/batches/${batchId}/orders`).set("Origin", ORIGIN)).status, 403, "R10 G-10: the batch order list is operator-owner only; admins use the transactions view");
   // an administrator is not an operator (no impersonation), and a buyer is not an operator
   assert.equal((await admin.agent.post("/api/batches").set("Origin", ORIGIN).send(batchBody(cropId))).status, 403);
   // the right role gets past authentication (the request itself may then fail validation, but never 401/403)
