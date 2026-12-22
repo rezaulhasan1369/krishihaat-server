@@ -21,6 +21,11 @@ Node.js 24, Express 5, TypeScript, Mongoose 9 (MongoDB Atlas), Better Auth (emai
 
 Server-side only: ownership checks, role checks, price/stock calculation, payment verification. The client is never trusted for amounts, status or role.
 
+### Workflows
+- **Buyer:** browse open batches → order N whole kg (server prices it) → pay on the SSLCommerz hosted page → the server validates the payment, confirms the order and reduces the batch's available kg in one atomic step → track orders and payment history, download the invoice. Failed or cancelled payments leave the order payable; nothing is charged.
+- **Operator:** register → an admin verifies the account → create a harvest batch (price per kg, total kg, harvest date, image) → see incoming orders → move the batch to dispatched, then delivered (confirmed orders follow). Cancelling an open batch cancels its confirmed orders as `refund_pending`.
+- **Admin:** verify operators → manage users, roles and status → maintain the crop catalogue → watch every batch and transaction (read-only on batches) → release or refund risk-held payments → reconcile refunds → read the aggregated analytics.
+
 ## Code layout (feature modules)
 `src/modules/<feature>/` holds each feature's model, service, controller, routes and zod schema: `auth`, `user`, `crop`, `batch`, `order`, `payment`, `analytics`, `ai` (Harvest Assistant + description generator), `upload`, `invoice`. Shared plumbing lives in `src/shared`, `src/middleware`, `src/config`; `src/routes/index.ts` only composes the module routers.
 
@@ -41,6 +46,16 @@ Better Auth handles email/password registration and login (Google OAuth is optio
 5. **Recoverable:** if the gateway cannot be reached the attempt stays `INITIATED` (never "failed"), the IPN answers `503` so the gateway retries, and `POST /api/admin/payments/reconcile-pending` (or the buyer opening the result page) re-checks it.
 6. **Risk-flagged** captures (`risk_level=1`) are recorded but **held**: no stock, no order change until an admin releases or refunds.
 7. **Refund integrity:** `pending` = refund required; `recorded` = an admin typed a reference (*not* gateway evidence); `refunded` = only after the gateway's own refund query confirms it. The app never initiates refunds or moves money.
+
+### Payment verification status (what is and is not proven)
+| Scope | Result |
+|---|---|
+| **Genuine SSLCommerz sandbox, local backend** (dedicated KrishiHaat sandbox store, isolated database, run from Bangladesh) | **14 of 14 checks passed:** real hosted checkout opens; success with the official test card confirms the order and reduces stock; server-side validation uses the gateway's `val_id`, amount and currency; 3 replays of the genuine callback change nothing; forged or tampered callbacks never confirm; another buyer cannot touch the order; a paid order cannot be paid twice; cancelled and failed payments leave the order payable with stock unchanged; a risk-flagged success is held for an admin; two buyers paying for the last kg at the same moment confirm exactly one; amounts below 10 BDT or above 500000 BDT are rejected; dashboards match the data. |
+| **Automated tests** (gateway double, isolated database) | Orders, validation, callbacks, oversell protection, authorization and security suites pass (`npm test`). |
+| **Production site** | Order creation, authentication, role boundaries and every non-payment flow work. **Payment initiation currently returns 502** because of the connectivity limitation described under *Known limits*. **No successful production payment is claimed.** |
+| **IPN** | Replayed to the local server with the genuine callback body (idempotent). A gateway-delivered IPN could not be observed, because the gateway cannot reach a local machine. |
+
+The payment code is the genuine SSLCommerz integration (init, redirect, validation API, IPN). There is no simulated or "fake success" path; `SSLCOMMERZ_IS_LIVE` stays `false`.
 
 ## Local development
 ```
@@ -88,12 +103,14 @@ EVALUATOR_CONFIRM=<db name> EVALUATOR_ADMIN_PASSWORD=... EVALUATOR_OPERATOR_PASS
 ```
 The script is idempotent and non-destructive (existing accounts are never changed), reads passwords from the environment and never prints them. Accounts are ordinary accounts: there is no authentication bypass, and email/password sign-in works without Google.
 
-> **Evaluator accounts (created on the live site):** `evaluator.admin@krishihaat.example` (Admin), `evaluator.operator@krishihaat.example` (verified Operator), `evaluator.buyer@krishihaat.example` (Buyer). Passwords: provided in the submission form; they are intentionally not written here.
+`scripts/rotate-evaluator-passwords.ts` replaces the three passwords with fresh random ones, revokes the accounts' sessions and writes the new values only to the git-ignored `.evaluator-credentials.local` (dry-run by default; `--apply` needs `EVALUATOR_CONFIRM=<db name>`; nothing secret is printed). It changes nothing else about the accounts.
+
+> **Evaluator accounts (created on the live site):** `evaluator.admin@krishihaat.example` (Admin), `evaluator.operator@krishihaat.example` (verified Operator), `evaluator.buyer@krishihaat.example` (Buyer). **Passwords: provided in the submission form.** The assignment asks for the admin credentials in the README; they are deliberately kept out of a repository that may be public, and are current as of the last rotation (2026-12-22).
 
 ## Known limits
 Serverless in-memory rate limiter is per instance; no email verification/password reset; sandbox payments only; Gemini/ImgBB free-tier quotas apply.
 
-**SSLCommerz sandbox reachability.** `sandbox.sslcommerz.com` only accepts connections from Bangladesh; from Vercel (any region) the connection times out, so the API answers `502 PAYMENT_GATEWAY_ERROR`, keeps the order saved and payable, and never marks anything paid. Ask SSLCommerz to allow the host's egress, or run the gateway calls from an allowed network. Local development (inside Bangladesh) and the automated gateway double are unaffected.
+**Known production limitation: SSLCommerz sandbox reachability.** In every test from Vercel, the TCP connection to `sandbox.sslcommerz.com` (103.26.139.87:443) is never answered, while other SSLCommerz hosts in the same network block answer from the same function. The API therefore answers `502 PAYMENT_GATEWAY_ERROR` after 12 s on the live site, keeps the order saved and payable, and never marks anything paid. The same host connects within milliseconds from a Bangladesh network, and independent probes reached it from Bangladesh networks only (3 of 3 there, 0 of 14 elsewhere). The failure happens at the TCP layer, before any request is sent, so it is independent of this code and of the HTTP client (the official `sslcommerz-lts` package fails identically). **Why** the provider refuses those connections is **not confirmed** (a geographic restriction would fit, but it has not been established); clarification from SSLCommerz is awaited. **A genuine payment through the production site has therefore not been completed.** Local development inside Bangladesh is unaffected. Evidence: the `R6-ROOT-CAUSE-ANALYSIS.md` report in the review package.
 
 **Signing keys.** JWT private keys are encrypted with `BETTER_AUTH_SECRET`; each environment uses its own key collection (`jwks_production`, `jwks_preview`, `jwks_local`; override `AUTH_JWKS_COLLECTION`) so environments with different secrets can share a database. Prefer a separate local database or replica set for `npm test`.
 
