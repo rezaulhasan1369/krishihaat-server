@@ -211,6 +211,42 @@ test("H07 fail/cancel callbacks are verified with the gateway, leave the order p
   assert.equal((await Payment.findOne({ transactionId: t1 }).lean())!.gatewayStatus, "VALID");
 });
 
+test("R10-PAY twelve-scenario payment matrix (valid/failed/cancelled, forged, duplicate, after-confirmed, retries, concurrency)", async () => {
+  setGateway(true);
+  const ord = async (qty = 10, over: Record<string, unknown> = {}) => { const o = await mkOrder(buyer, qty, over); const tran = (await initiate(buyer, o.orderId)).body.data.transactionId as string; return { ...o, tran }; };
+  const snap = async (o: { orderId: string; batchId: string }) => { const od = (await Order.findById(o.orderId).lean())!; const b = (await Batch.findById(o.batchId).lean())!; return { status: od.status, pay: od.paymentState, sold: b.soldKg }; };
+  // 1 valid success
+  { const o = await ord(); await cb("success", { tran_id: o.tran, val_id: gwValid(o.tran, o.amount) }); assert.deepEqual(await snap(o), { status: "confirmed", pay: "paid", sold: 10 }, "1 valid success"); }
+  // 2 valid failure (gateway reports FAILED) -> failed order, unpaid, stock unchanged
+  { const o = await ord(); gwState.trans.set(o.tran, [{ status: "FAILED" }]); await cb("fail", { tran_id: o.tran, status: "FAILED" }); assert.deepEqual(await snap(o), { status: "failed", pay: "unpaid", sold: 0 }, "2 valid failure"); assert.equal((await Payment.findOne({ transactionId: o.tran }).lean())!.gatewayStatus, "FAILED"); }
+  // 3 valid cancel -> failed order, unpaid, payment CANCELLED, stock unchanged
+  { const o = await ord(); gwState.trans.set(o.tran, [{ status: "CANCELLED" }]); await cb("cancel", { tran_id: o.tran }); assert.deepEqual(await snap(o), { status: "failed", pay: "unpaid", sold: 0 }, "3 valid cancel"); assert.equal((await Payment.findOne({ transactionId: o.tran }).lean())!.gatewayStatus, "CANCELLED"); }
+  // 4 forged success (no gateway record / unknown val_id) never confirms
+  { const o = await ord(); await cb("success", { tran_id: o.tran, val_id: "FORGED", status: "VALID", amount: String(o.amount) }); assert.deepEqual(await snap(o), { status: "pending", pay: "unpaid", sold: 0 }, "4 forged success"); }
+  // 5 forged failure never changes a pending order
+  { const o = await ord(); await cb("fail", { tran_id: o.tran, status: "FAILED" }); assert.deepEqual(await snap(o), { status: "pending", pay: "unpaid", sold: 0 }, "5 forged failure"); }
+  // 6 forged cancel never changes a pending order
+  { const o = await ord(); await cb("cancel", { tran_id: o.tran }); assert.deepEqual(await snap(o), { status: "pending", pay: "unpaid", sold: 0 }, "6 forged cancel"); }
+  // 7 duplicate success -> stock consumed once
+  { const o = await ord(); const v = gwValid(o.tran, o.amount); await cb("success", { tran_id: o.tran, val_id: v }); await cb("success", { tran_id: o.tran, val_id: v }); await cb("success", { tran_id: o.tran, val_id: v }); assert.deepEqual(await snap(o), { status: "confirmed", pay: "paid", sold: 10 }, "7 duplicate success"); }
+  // 8 failure after confirmed, 9 cancel after confirmed -> the paid order is untouched (forged and gateway-reported)
+  { const o = await ord(); await cb("success", { tran_id: o.tran, val_id: gwValid(o.tran, o.amount) }); const before = await snap(o);
+    await cb("fail", { tran_id: o.tran, status: "FAILED" }); assert.deepEqual(await snap(o), before, "8 forged failure after confirmed");
+    await cb("cancel", { tran_id: o.tran }); assert.deepEqual(await snap(o), before, "9 forged cancel after confirmed");
+    gwState.trans.set(o.tran, [{ status: "FAILED" }]); await cb("fail", { tran_id: o.tran, status: "FAILED" }); gwState.trans.set(o.tran, [{ status: "CANCELLED" }]); await cb("cancel", { tran_id: o.tran }); assert.deepEqual(await snap(o), before, "8/9 gateway-reported failure/cancel after confirmed"); }
+  // 10 failed order can be retried and then confirmed
+  { const o = await ord(); gwState.trans.set(o.tran, [{ status: "FAILED" }]); await cb("fail", { tran_id: o.tran, status: "FAILED" }); const r = await initiate(buyer, o.orderId); assert.equal(r.status, 201, "10 retry after failed"); const t2 = r.body.data.transactionId as string; await cb("success", { tran_id: t2, val_id: gwValid(t2, o.amount) }); assert.deepEqual(await snap(o), { status: "confirmed", pay: "paid", sold: 10 }, "10 retried payment confirms"); }
+  // 11 cancelled order can be retried and then confirmed
+  { const o = await ord(); gwState.trans.set(o.tran, [{ status: "CANCELLED" }]); await cb("cancel", { tran_id: o.tran }); const r = await initiate(buyer, o.orderId); assert.equal(r.status, 201, "11 retry after cancelled"); const t2 = r.body.data.transactionId as string; await cb("success", { tran_id: t2, val_id: gwValid(t2, o.amount) }); assert.deepEqual(await snap(o), { status: "confirmed", pay: "paid", sold: 10 }, "11 retried payment confirms"); }
+  // 12 concurrent allocation of the last kilos: exactly the capacity is sold, never more
+  { const b = (await J(op.agent.post("/api/batches")).send(batchBody(cropId, { totalKg: 10, minOrderKg: 5 }))).body.data as { id: string };
+    const racers = await Promise.all([0, 1, 2, 3].map(async () => { const r = await J(buyer.agent.post("/api/orders")).send(orderBody(b.id, { quantityKg: 5 })); const oid = r.body.data.id as string; const amount = r.body.data.amount as number; const tran = (await initiate(buyer, oid)).body.data.transactionId as string; return { oid, amount, tran }; }));
+    await Promise.all(racers.map((r) => cb("success", { tran_id: r.tran, val_id: gwValid(r.tran, r.amount) })));
+    const bb = (await Batch.findById(b.id).lean())!; const ords = await Order.find({ batchId: b.id }).lean();
+    assert.equal(bb.soldKg, 10, "12 sold exactly the capacity"); assert.ok(bb.soldKg <= bb.totalKg);
+    assert.equal(ords.filter((x) => x.status === "confirmed").length, 2); assert.equal(ords.filter((x) => x.status === "cancelled" && x.paymentState === "refund_pending").length, 2, "12 losers are cancelled/refund_pending, VALID record kept"); }
+});
+
 test("H08 callbacks are reachable without Origin/cookies and are not blocked by the CSRF origin guard", async () => {
   setGateway(true);
   const r = await request(app).post("/api/payments/sslcommerz/ipn").set("Origin", "https://evil.example").set("Cookie", "x=1").type("form").send({ tran_id: "KH-NONE-000000" });
