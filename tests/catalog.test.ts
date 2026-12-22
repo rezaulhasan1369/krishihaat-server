@@ -243,6 +243,10 @@ test("B35 server-side sorting is correct and deterministic", async () => {
   const p = (xs: { pricePerKg: number }[]) => xs.map((x) => x.pricePerKg);
   assert.deepEqual(p(orderable(asc)), [...p(orderable(asc))].sort((a, b) => a - b));
   assert.deepEqual(p(orderable(desc)), [...p(orderable(desc))].sort((a, b) => b - a));
+  // R8: price sorts must be monotonic over the WHOLE list, sold-out / harvest-closed lots included
+  assert.deepEqual(p(asc), [...p(asc)].sort((a, b) => a - b), "price-asc monotonic over all open batches");
+  assert.deepEqual(p(desc), [...p(desc)].sort((a, b) => b - a), "price-desc monotonic over all open batches");
+  assert.ok(asc.some((x) => x.displayStatus !== "open"), "fixture includes non-orderable lots so the check is meaningful");
   const d: It[] = (await list("?sort=date-asc&perPage=50")).body.data.items;
   const ts = orderable(d).map((x) => +new Date(x.harvestDate));
   assert.deepEqual(ts, [...ts].sort((a, b) => a - b));
