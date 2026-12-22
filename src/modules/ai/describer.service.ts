@@ -29,13 +29,17 @@ const CLAIMS = /\b(organic|certif\w*|guarant\w*|100\s?%|pesticide[- ]free|chemic
 // eslint-disable-next-line no-control-regex -- strips control characters from untrusted input
 const clean = (s: string) => s.replace(/[\u0000-\u001F\u007F]/g, " ").replace(/<\/?operator_facts>/gi, " ").replace(/\s+/g, " ").trim();
 
-export interface DescribeInput { cropId: string; district: string; harvestDate?: string; season?: string; quality: string; keywords?: string[] }
+export interface DescribeInput { cropId: string; district: string; harvestDate?: string; season?: string; quality: string; keywords?: string[]; lang?: "en" | "bn" }
+
+/** Bangla equivalents of the claim words above (no \\b: Bengali script has no ASCII word boundaries). */
+const BN_CLAIMS = /(জৈব|অর্গানিক|সার্টিফাই\S*|সনদ\S*|গ্যারান্টি\S*|কীটনাশকমুক্ত|রাসায়নিকমুক্ত|সারমুক্ত|ফরমালিনমুক্ত|বিশ্বখ্যাত|প্রিমিয়াম গ্রেড)/g;
 
 /** Terms the draft used that the operator never typed (and that are therefore invented claims). */
 export function inventedClaims(draft: string, operatorText: string): string[] {
   const given = operatorText.toLowerCase();
   const found = new Set<string>();
   for (const m of draft.matchAll(CLAIMS)) if (!given.includes(m[0].toLowerCase())) found.add(m[0].toLowerCase());
+  for (const m of draft.matchAll(BN_CLAIMS)) if (!given.includes(m[0])) found.add(m[0]);
   return [...found];
 }
 
@@ -50,7 +54,7 @@ export async function describeBatch(actor: AuthUser, input: DescribeInput) {
   const timing = input.harvestDate ? `expected harvest date ${input.harvestDate}` : `harvest season ${clean(input.season ?? "")}`;
   const facts = [`crop: ${crop.name} (${crop.category})`, `district: ${input.district}`, `harvest timing: ${timing}`, `quality details: ${quality}`, ...(keywords.length ? [`keywords: ${keywords.join(", ")}`] : [])].join("\n");
   const operatorText = `${quality} ${keywords.join(" ")} ${input.season ?? ""}`;
-  const ask = (extra = "") => [{ role: "user", parts: [{ text: `<operator_facts>\n${facts}\n</operator_facts>\nWrite the listing description now.${extra}` }] }];
+  const ask = (extra = "") => [{ role: "user", parts: [{ text: `<operator_facts>\n${facts}\n</operator_facts>\nWrite the listing description now.${input.lang === "bn" ? " Write it in Bangla (Bengali script); keep the crop name, district and numbers as given." : ""}${extra}` }] }];
 
   const unavailable = "AI description generation is not configured on this server. You can still write the description yourself.";
   let draft = await generateText({ system: SYSTEM, contents: ask(), maxOutputTokens: 400, temperature: 0.6, maxChars: MAX_DRAFT_CHARS, unavailableMessage: unavailable });

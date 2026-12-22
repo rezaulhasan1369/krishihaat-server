@@ -89,11 +89,10 @@ export async function applyGatewayResult(r: GatewayResult): Promise<{ outcome: A
         if (pay.gatewayStatus !== "INITIATED") return dup();
         const p = await claim(r.status === "CANCELLED" ? { gatewayStatus: "CANCELLED" } : { gatewayStatus: "FAILED", failureReason: "GATEWAY_FAILED" });
         if (!p) return dup();
-        if (r.status === "FAILED") {
-          // The order only shows "failed" when no other attempt is still in flight; the buyer may retry payment either way.
-          const other = await Payment.exists({ orderId: pay.orderId, _id: { $ne: pay._id }, gatewayStatus: { $in: ["INITIATED", "VALID"] } }).session(session);
-          if (!other) await Order.updateOne({ _id: pay.orderId, status: "pending", paymentState: "unpaid" }, { $set: { status: "failed" } }, { session });
-        }
+        // A gateway-verified FAILED or CANCELLED report marks the order "failed" (assignment: Fail / Cancel -> failed) unless another attempt
+        // is still in flight; a failed unpaid order stays payable, so the buyer may retry either way. Confirmed orders are never touched (status filter).
+        const other = await Payment.exists({ orderId: pay.orderId, _id: { $ne: pay._id }, gatewayStatus: { $in: ["INITIATED", "VALID"] } }).session(session);
+        if (!other) await Order.updateOne({ _id: pay.orderId, status: "pending", paymentState: "unpaid" }, { $set: { status: "failed" } }, { session });
         result = { outcome: r.status === "CANCELLED" ? "cancelled" : "failed", payment: p };
         return;
       }

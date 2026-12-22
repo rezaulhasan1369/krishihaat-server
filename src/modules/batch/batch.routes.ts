@@ -14,5 +14,5 @@ r.get("/batches/:id", batchCtl.get);
 r.patch("/batches/:id", ...operatorOnly, batchCtl.update);
 r.patch("/batches/:id/status", ...operatorOnly, batchCtl.status);
 r.delete("/batches/:id", ...operatorOnly, batchCtl.remove);
-r.get("/batches/:id/orders", verifyToken, requireRole("operator", "admin"), batchCtl.orders);
+r.get("/batches/:id/orders", verifyToken, requireRole("operator"), batchCtl.orders);
 export default r;

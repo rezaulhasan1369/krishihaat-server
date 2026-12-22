@@ -51,10 +51,11 @@ async function marketplaceContext(message: string) {
 const DHAKA_DAY = new Intl.DateTimeFormat("en-GB", { day: "2-digit", month: "short", year: "numeric", timeZone: "Asia/Dhaka" });
 export const dhakaDate = (d: Date | string) => DHAKA_DAY.format(new Date(d));
 
-const callGemini = (contents: unknown[]) =>
-  generateText({ system: SYSTEM, contents, maxOutputTokens: 400, temperature: 0.3, maxChars: MAX_REPLY, unavailableMessage: "The AI assistant is not configured on this server." });
+const BN_RULE = "\n- LANGUAGE: write the whole reply in Bangla (Bengali script). Keep batch titles, crop names, numbers, prices and dates exactly as given in the verified data.";
+const callGemini = (contents: unknown[], lang?: "en" | "bn") =>
+  generateText({ system: lang === "bn" ? SYSTEM + BN_RULE : SYSTEM, contents, maxOutputTokens: 400, temperature: 0.3, maxChars: MAX_REPLY, unavailableMessage: "The AI assistant is not configured on this server." });
 
-export async function chat(message: string, history: ChatTurn[] = []) {
+export async function chat(message: string, history: ChatTurn[] = [], lang?: "en" | "bn") {
   const msg = clean(message).slice(0, MAX_INPUT);
   if (!msg) throw new AppError("VALIDATION_ERROR", "Please type a question.");
   const matches = await marketplaceContext(msg);
@@ -63,7 +64,7 @@ export async function chat(message: string, history: ChatTurn[] = []) {
   const turns = history.slice(-MAX_HISTORY).map((h) => ({ role: h.role === "assistant" ? "model" : "user", parts: [{ text: clean(h.text).slice(0, MAX_INPUT) }] }));
   const contents = [...turns, { role: "user", parts: [{ text: `${grounding}\n<user_message>${msg}</user_message>` }] }];
   try {
-    const reply = await callGemini(contents);
+    const reply = await callGemini(contents, lang);
     return { reply, aiGenerated: true, model: env.gemini.model, batches: matches, notice: "Suggestions in the text are AI-generated. Batch cards below come directly from the marketplace database." };
   } catch (e) {
     // Graceful degradation: never fake an AI answer; still return real database matches when the AI is unavailable.

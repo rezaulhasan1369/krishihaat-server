@@ -72,7 +72,7 @@ async function build(db: import("mongodb").Db) {
         const fail = (message: string) => { throw new APIError("BAD_REQUEST", { message }); };
         for (const [re, msg] of PASSWORD_RULES) if (typeof body.password !== "string" || !re.test(body.password)) fail(msg);
         if (typeof body.name !== "string" || body.name.trim().length < 2 || body.name.length > 80) fail("Name must be 2 to 80 characters.");
-        if (body.accountType !== undefined && body.accountType !== "user" && body.accountType !== "operator") fail("Account type must be user or operator.");
+        // Assignment: anything other than "user" or "operator" is saved as "user" (the role is derived in databaseHooks below; admin can never be requested).
         if (body.district !== undefined && !(DISTRICTS as readonly string[]).includes(String(body.district))) fail("Choose a valid district.");
         if (body.accountType === "operator" && !String(body.farmName ?? "").trim()) fail("Farm or group name is required for operators.");
         for (const k of ["phone", "address", "farmName"]) if (body[k] !== undefined && (typeof body[k] !== "string" || (body[k] as string).length > 250)) fail(`${k} is invalid.`);

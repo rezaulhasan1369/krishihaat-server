@@ -177,7 +177,8 @@ test("B45 duplicate transaction, duplicate callback, amount and concurrency prot
   assert.equal((await Order.findById(f.o.id).lean())!.status, "failed");
   const c = await paidOrder(b2, buyer, 5);
   assert.equal((await applyGatewayResult({ transactionId: c.p.transactionId, status: "CANCELLED" })).outcome, "cancelled");
-  assert.equal((await Order.findById(c.o.id).lean())!.status, "pending");
+  // R10 (SCA-01 G-02): a gateway-verified CANCELLED report marks the order failed, exactly like FAILED; it stays unpaid and payable
+  const cOrder = (await Order.findById(c.o.id).lean())!; assert.equal(cOrder.status, "failed"); assert.equal(cOrder.paymentState, "unpaid");
   assert.equal((await Batch.findById(b2.id).lean())!.soldKg, 0);
   await assert.rejects(applyGatewayResult({ transactionId: "KH-DOES-NOT-EXIST", status: "VALID", amount: 1 }), /not found/i);
 

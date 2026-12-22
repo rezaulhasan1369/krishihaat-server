@@ -30,6 +30,8 @@ export function toBatchDto(b: any) {
     description: b.description ?? "", district: b.district, harvestDate: iso(b.harvestDate), totalKg: b.totalKg, soldKg: b.soldKg,
     pricePerKg: b.pricePerKg, minOrderKg: b.minOrderKg, deliveryCharge: b.deliveryCharge, status,
     operatorId: s(b.operatorId), operatorName: b.operator?.name ?? "", farmName: b.operator?.farmName ?? "", operatorVerified: !!b.operator?.verified,
+    // Public-safe: the operator's district only (never phone, e-mail or address).
+    operatorDistrict: b.operator?.district ?? "",
     createdAt: iso(b.createdAt), availableKg, displayStatus,
   };
 }
@@ -42,6 +44,9 @@ export function toOrderDto(o: any, extra: { buyerName?: string; buyerPhone?: str
     // Snapshots stored on the order (absent only for orders whose parents no longer exist).
     ...(o.cropName ? { cropName: o.cropName } : {}), ...(o.farmName ? { farmName: o.farmName } : {}), ...(o.harvestDate ? { harvestDate: iso(o.harvestDate) } : {}),
     ...(o.image ? { image: o.image } : {}), ...(o.tranId ? { tranId: o.tranId } : {}),
+    // Rating & review (buyer's own view): present once written; canReview is true only for a delivered, paid, not-yet-reviewed order.
+    ...(o.review?.rating ? { review: { rating: o.review.rating, comment: o.review.comment ?? "", createdAt: iso(o.review.createdAt), updatedAt: iso(o.review.updatedAt) } } : {}),
+    canReview: o.status === "delivered" && o.paymentState === "paid" && !o.review?.rating,
   };
 }
 

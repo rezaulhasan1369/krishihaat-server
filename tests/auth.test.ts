@@ -143,7 +143,11 @@ test("B20 prevention of self-assigned admin / privilege escalation", async () =>
   const reg = request.agent(app);
   const email = `sn2-${rnd()}${TEST_DOMAIN}`;
   const s = await reg.post("/api/auth/sign-up/email").set("Origin", ORIGIN).send({ name: "ZZ Sneaky2", email, password: PASSWORD, accountType: "admin" });
-  assert.equal(s.status, 400, "accountType=admin must be rejected");
+  // R10 (SCA-01 G-03): any accountType other than operator is saved as a plain user; admin can never be requested
+  assert.equal(s.status, 200, "accountType=admin is not an error: it is saved as user");
+  assert.equal(s.body.user?.role, "user"); assert.equal((await User.findOne({ email: email.toLowerCase() }).lean())!.role, "user");
+  const junk = await request(app).post("/api/auth/sign-up/email").set("Origin", ORIGIN).send({ name: "ZZ Junk", email: `jk-${rnd()}${TEST_DOMAIN}`, password: PASSWORD, accountType: 42, role: "operator", verified: true, isVerified: true });
+  assert.equal(junk.status, 200); const jr = (await User.findOne({ email: junk.body.user.email }).lean())!; assert.equal(jr.role, "user"); assert.equal(!!jr.verified, false);
   const a = await register("user", "esc");
   for (const body of [{ role: "admin" }, { verified: true }, { status: "active" }, { isDemo: true }]) {
     const u = await a.agent.post("/api/auth/update-user").set("Origin", ORIGIN).send(body);

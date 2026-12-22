@@ -6,6 +6,7 @@ import { AppError, conflict, forbidden, invalidState, notFound } from "../../uti
 import { dhakaDayKey, escapeRegex, oid, pageOf, round2, startOfDhakaDay } from "../../utils/helpers";
 import { toBatchDto, toOrderDto } from "../../shared/dto";
 import { inTx } from "../../utils/tx";
+import { withFarmRatings } from "../review/review.service";
 
 /** Joins crop + operator onto batches. Pure database work; no in-memory collection scans. */
 export const batchLookup: PipelineStage[] = [
@@ -46,7 +47,7 @@ export async function listPublicBatches(q: ListQuery) {
     { $skip: (meta.page - 1) * perPage },
     { $limit: perPage },
   ]);
-  const items = rows.map(toBatchDto);
+  const items = await withFarmRatings(rows.map(toBatchDto));
   // `batches` and `totalPages` mirror the response shape named in the assignment (Challenge 3); items/pageCount are what the client reads.
   return { items, batches: items, total: meta.total, page: meta.page, pageCount: meta.pageCount, totalPages: meta.pageCount, perPage };
 }
@@ -59,12 +60,12 @@ export async function latestBatches(limit: number) {
     { $sort: { createdAt: -1, _id: 1 } },
     { $limit: limit },
   ]);
-  return rows.map(toBatchDto);
+  return withFarmRatings(rows.map(toBatchDto));
 }
 
 async function oneJoined(_id: Types.ObjectId) {
   const [row] = await Batch.aggregate([{ $match: { _id } }, ...batchLookup]);
-  return row ? toBatchDto(row) : null;
+  return row ? (await withFarmRatings([toBatchDto(row)]))[0] : null;
 }
 
 export async function getBatch(id: string) {
@@ -88,7 +89,7 @@ async function listJoined(base: Record<string, unknown>, f: { q?: string; status
   const [{ n } = { n: 0 }] = await Batch.aggregate<{ n: number }>([...head, { $count: "n" }]);
   const meta = pageOf(f.page, perPage, n);
   const rows = await Batch.aggregate([...head, { $sort: { createdAt: -1, _id: 1 } }, { $skip: (meta.page - 1) * perPage }, { $limit: perPage }]);
-  return { items: rows.map(toBatchDto), total: meta.total, page: meta.page, pageCount: meta.pageCount, perPage };
+  return { items: await withFarmRatings(rows.map(toBatchDto)), total: meta.total, page: meta.page, pageCount: meta.pageCount, perPage };
 }
 
 const harvestDateOf = (d: string) => new Date(`${d}T00:00:00+06:00`);

@@ -1,6 +1,7 @@
 import { Schema, model, models, type InferSchemaType, type Model, type Types } from "mongoose";
 import { ORDER_STATUSES, PAYMENT_STATES } from "../../constants";
 import { mirrorFields } from "../../shared/mirror";
+import { reviewSchema } from "../review/review.model";
 
 /** Prices are SNAPSHOTS taken on the server at order time; later batch edits never change them. */
 const orderSchema = new Schema(
@@ -37,6 +38,8 @@ const orderSchema = new Schema(
     /** Client-generated idempotency key: a repeated submit (double click / refresh / retry) returns the same order. */
     requestKey: { type: String, maxlength: 64 },
     isDemo: { type: Boolean, default: false },
+    /** Optional feature: the buyer's single rating & review of this delivered order (bounded sub-document, absent until written). */
+    review: { type: reviewSchema },
   },
   { collection: "orders", timestamps: true, versionKey: false },
 );
@@ -47,6 +50,9 @@ orderSchema.index({ batchId: 1, createdAt: -1 }, { name: "batch_created" });
 orderSchema.index({ operatorId: 1, createdAt: -1 }, { name: "operator_created" });
 orderSchema.index({ status: 1, paymentState: 1 }, { name: "status_payment" });
 orderSchema.index({ createdAt: 1 }, { name: "created_asc" });
+/** Partial indexes: only reviewed orders are indexed (batch review list, farm average rating). */
+orderSchema.index({ batchId: 1, "review.createdAt": -1 }, { name: "review_batch", partialFilterExpression: { "review.rating": { $exists: true } } });
+orderSchema.index({ operatorId: 1, "review.rating": 1 }, { name: "review_operator", partialFilterExpression: { "review.rating": { $exists: true } } });
 
 export type OrderDoc = InferSchemaType<typeof orderSchema> & { _id: Types.ObjectId; createdAt: Date; updatedAt: Date };
 export const Order: Model<OrderDoc> = (models.Order as Model<OrderDoc>) ?? model<OrderDoc>("Order", orderSchema);

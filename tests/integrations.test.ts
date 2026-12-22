@@ -195,11 +195,17 @@ test("H07 fail/cancel callbacks are verified with the gateway, leave the order p
   const c = await cb("cancel", { tran_id: t2 }); assert.match(c.headers.location, /\/payment\/cancel\?tran=/);
   assert.equal((await Payment.findOne({ transactionId: t2 }).lean())!.gatewayStatus, "CANCELLED");
   assert.equal((await Order.findById(o.orderId).lean())!.paymentState, "unpaid");
+  assert.equal((await Order.findById(o.orderId).lean())!.status, "failed", "R10: a verified cancel marks the order failed (assignment), never confirmed");
+  // a failed, unpaid order is still payable: a fresh attempt is accepted after the cancel
+  assert.equal((await initiate(buyer, o.orderId)).status, 200, "cancelled/failed orders can be retried");
   // out-of-order: the gateway later reports the FIRST attempt as valid -> recorded, allocated, stock consumed once
   await cb("success", { tran_id: t1, val_id: gwValid(t1, o.amount) });
   assert.equal((await Payment.findOne({ transactionId: t1 }).lean())!.gatewayStatus, "VALID");
   assert.equal((await Order.findById(o.orderId).lean())!.paymentState, "paid");
   assert.equal((await Batch.findById(o.batchId).lean())!.soldKg, 10);
+  // a later CANCELLED report can never reverse the VALID either
+  gwState.trans.set(t1, [{ status: "CANCELLED" }]); await cb("cancel", { tran_id: t1 });
+  assert.equal((await Order.findById(o.orderId).lean())!.status, "confirmed"); assert.equal((await Order.findById(o.orderId).lean())!.paymentState, "paid");
   // and a later FAILED report can never reverse the VALID
   gwState.trans.set(t1, [{ status: "FAILED" }]); await cb("fail", { tran_id: t1 });
   assert.equal((await Payment.findOne({ transactionId: t1 }).lean())!.gatewayStatus, "VALID");
