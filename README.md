@@ -11,6 +11,19 @@ REST API for **KrishiHaat**, a Farm-to-Home Harvest Pre-Order Platform for Bangl
 ## Stack
 Node.js 24, Express 5, TypeScript, Mongoose 9 (MongoDB Atlas), Better Auth (email/password + Google OAuth, signed JWT bound to a live session), zod 4, deployed on Vercel.
 
+### npm packages and what they are for
+| Package | Purpose |
+|---|---|
+| `express` (5) | HTTP API |
+| `mongoose` | MongoDB models, indexes and transactions (the five application collections) |
+| `better-auth` | email/password and Google sign-in, sessions, signed JWT bound to a live session (bearer + jwt plugins) |
+| `zod` | strict request validation (unknown keys rejected) |
+| `helmet`, `cors`, `express-rate-limit` | security headers, origin allow-list, rate limits |
+| `dotenv` | environment loading (names only in the repo) |
+| dev: `typescript`, `tsx`, `eslint`, `typescript-eslint`, `supertest` | type checking, running TS, linting and the HTTP test-suite (against an isolated MongoDB replica set) |
+
+There is no PDF, HTTP-client or Gemini SDK dependency: the invoice writer and the Gemini / SSLCommerz / ImgBB calls are small first-party modules. (`jose` was removed in R10 because nothing used it.)
+
 ## Features by role
 | Role | What the API supports |
 |---|---|
@@ -26,8 +39,14 @@ Server-side only: ownership checks, role checks, price/stock calculation, paymen
 - **Operator:** register → an admin verifies the account → create a harvest batch (price per kg, total kg, harvest date, image) → see incoming orders → move the batch to dispatched, then delivered (confirmed orders follow). Cancelling an open batch cancels its confirmed orders as `refund_pending`.
 - **Admin:** verify operators → manage users, roles and status → maintain the crop catalogue → watch every batch and transaction (read-only on batches) → release or refund risk-held payments → reconcile refunds → read the aggregated analytics.
 
+## Rating & Review (Optional Feature 1)
+Stored as a bounded `review` sub-document on the order (`rating` integer 1–5, `comment` ≤ 500 chars, timestamps) — no sixth collection. A buyer can review only **their own** order that is `delivered` **and** `paid` (404 for a foreign order, 409 `INVALID_STATE` otherwise); one review per order, enforced atomically (409 on a duplicate). `POST|PUT|DELETE /api/orders/:id/review` (buyer); the public `GET /api/batches/:id/reviews` returns the summary (average, count, 1–5 distribution) and a paginated list showing only the reviewer's first name and initial. Batch DTOs carry `farmRating { average, count } | null` (one aggregation per page). Comments are stored and returned as plain text; the client never renders them as HTML.
+
+## Language and AI
+Both AI endpoints accept an optional `lang` (`"en"` or `"bn"`); Bangla replies keep the same no-invented-claims rules. `POST /api/assistant/chat` has the alias `/api/ai/chat`.
+
 ## Code layout (feature modules)
-`src/modules/<feature>/` holds each feature's model, service, controller, routes and zod schema: `auth`, `user`, `crop`, `batch`, `order`, `payment`, `analytics`, `ai` (Harvest Assistant + description generator), `upload`, `invoice`. Shared plumbing lives in `src/shared`, `src/middleware`, `src/config`; `src/routes/index.ts` only composes the module routers.
+`src/modules/<feature>/` holds each feature's model, service, controller, routes and zod schema: `auth`, `user`, `crop`, `batch`, `order`, `payment`, `analytics`, `ai` (Harvest Assistant + description generator), `upload`, `invoice`, `review`. Shared plumbing lives in `src/shared`, `src/middleware`, `src/config`; `src/routes/index.ts` only composes the module routers.
 
 ## Authentication and roles
 Better Auth handles email/password registration and login (Google OAuth is optional). **Every protected business route requires a valid bearer JWT** (`Authorization: Bearer <token>`, issued by `GET /api/auth/token`, 15 minutes, session-bound) through four middleware in `src/middleware/auth.ts`: `verifyToken` (401), then `verifyUser` / `verifyOperator` (verified operators only) / `verifyAdmin` (403). The Better Auth session cookie only establishes, renews (`/api/auth/token`) and ends a session; it is **never** accepted as a credential on a business route, and a malformed, forged, expired or revoked token is rejected even when a valid cookie accompanies it. The token carries the session id, so **logging out or suspending an account revokes it immediately**. Public marketplace endpoints (`/api/batches*`, `/api/crops*`, `/api/health*`) need no token; the Harvest Assistant is buyer-only and the AI description generator is verified-operator-only. Roles are `user` (buyer), `operator` (must be verified by an admin before creating batches) and `admin`. Admins manage users, crops and payments but **cannot create, edit, delete or change the status of batches**; ownership is checked on every batch, order, payment and invoice access.
@@ -56,6 +75,17 @@ Better Auth handles email/password registration and login (Google OAuth is optio
 | **IPN** | Replayed to the local server with the genuine callback body (idempotent). A gateway-delivered IPN has **not** been observed on the production site (the payment record stores no IPN trace and runtime logs were unavailable), so it is not claimed. |
 
 The payment code is the genuine SSLCommerz integration (init, redirect, validation API, IPN). There is no simulated or "fake success" path; `SSLCOMMERZ_IS_LIVE` stays `false`.
+
+## Sandbox payment (for evaluators)
+Test card on the SSLCommerz hosted page: Visa `4111 1111 1111 1111`, expiry `12/30`, CVV `111`, any cardholder name. The sandbox bank simulator ("OTP Page") needs no OTP typed — press **Success** (**Failed** / **Success with risk** simulate those outcomes). **No real money is charged**; `SSLCOMMERZ_IS_LIVE` stays `false`.
+
+## Challenges and R10 corrections
+- **Challenge 1 (server-side search, filter, sort):** `GET /api/batches?search=&category=&district=&sort=` builds the MongoDB query in the batch service (search over batch title and crop name; sorts `price-asc`, `price-desc`, harvest date soonest); the client keeps the values in the URL.
+- **Challenge 2 (token verification and role middlewares):** `verifyToken`, `verifyUser`, `verifyOperator`, `verifyAdmin`; 401 without or with an invalid token, 403 for the wrong role or an unverified operator; data is always filtered by the identity in the token.
+- **Challenge 3 (server-side pagination):** 9 per page by default; `page`/`limit` are read from the query and the response carries the total, so pagination stays correct as search, filters and sort change.
+- **Challenge 4 (no overselling):** stock is allocated by one conditional atomic update inside a transaction (`soldKg + qty <= totalKg`, so `availableKg` can never go below 0); if the kilos are gone the order is cancelled with `refund_pending` and the VALID payment record is kept for the refund.
+- **Payment outcomes (R10):** a gateway-verified FAILED or CANCELLED payment sets a pending order to `failed` (payment stays `unpaid`, stock untouched) and the order can be paid again; a forged callback or a failure after confirmation never changes a paid order.
+- **Roles (R10):** an unknown `accountType` at sign-up is treated as `user`; admins can never be created through sign-up, and client-supplied privilege or verification fields are ignored. `GET /api/batches/:id/orders` is for the owning operator only.
 
 ## Local development
 ```
