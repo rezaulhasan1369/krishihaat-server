@@ -55,6 +55,15 @@ const body = (over: Record<string, unknown> = {}) => ({ cropId: crop.id, distric
 const gen = (who: Actor, over: Record<string, unknown> = {}) => J(who.agent.post("/api/ai/batch-description")).send(body(over));
 const reset = (mode: typeof ai.mode = "ok") => { ai.mode = mode; ai.calls.length = 0; ai.n = 0; };
 
+test("D01b R10 lang=bn switches the SYSTEM prompt itself to Bangla (a user-turn hint alone was ignored by the model); en stays English", async () => {
+  reset(); assert.equal((await gen(op, { lang: "bn" })).status, 200);
+  const sys = JSON.stringify((ai.calls[0].body as { systemInstruction: unknown }).systemInstruction);
+  assert.match(sys, /entirely in Bangla/); assert.doesNotMatch(sys, /tone, in English/);
+  reset(); assert.equal((await gen(op)).status, 200);
+  const sysEn = JSON.stringify((ai.calls[0].body as { systemInstruction: unknown }).systemInstruction);
+  assert.match(sysEn, /tone, in English/); assert.doesNotMatch(sysEn, /Bengali script/);
+});
+
 test("D01 a verified operator receives an editable draft; the server never publishes anything", async () => {
   reset();
   const before = await Batch.countDocuments({ operatorId: op.id });
